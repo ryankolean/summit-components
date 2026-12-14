@@ -64,6 +64,7 @@ node packages/checks/dist/cli.js audit ../umbo            # a repo root publishe
 
 - [Stack decision rule](docs/STACK_DECISION.md)
 - [Adding a component](docs/ADDING_A_COMPONENT.md)
+- [Element inventory of existing sites](docs/INVENTORY.md)
 - [Adding a stack](docs/ADDING_A_STACK.md)
 - [Adding a check](docs/ADDING_A_CHECK.md)
 - [Proposals: estimate, contract and proposal page](docs/PROPOSALS.md)
