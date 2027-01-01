@@ -1,7 +1,7 @@
 {
   "name": "@summit/checks",
   "version": "0.2.0",
-  "description": "Stack-agnostic site checks that run against built HTML: audit, gate, and later monitor",
+  "description": "Stack-agnostic site checks that run against built HTML (audit, gate), plus a live monitor for blocked crawlers",
   "type": "module",
   "bin": {
     "summit-checks": "./dist/cli.js"

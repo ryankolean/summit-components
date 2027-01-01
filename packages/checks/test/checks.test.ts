@@ -99,6 +99,19 @@ describe("indexing", () => {
     expect(errorsFor(run(files), "robots-txt")).toHaveLength(1);
   });
 
+  it("fails production when robots.txt blocks a named search or answer crawler", () => {
+    const files = { ...GOOD, "robots.txt": `${GOOD["robots.txt"]}\nUser-agent: OAI-SearchBot\nDisallow: /\n` };
+    const errors = errorsFor(run(files), "robots-txt");
+    expect(errors.map((f) => f.message)).toEqual([
+      "robots.txt blocks the home page for a search or answer crawler: OAI-SearchBot (line 6: Disallow: /)",
+    ]);
+  });
+
+  it("does not fail production when robots.txt blocks only training crawlers", () => {
+    const files = { ...GOOD, "robots.txt": `${GOOD["robots.txt"]}\nUser-agent: GPTBot\nUser-agent: ClaudeBot\nDisallow: /\n` };
+    expect(run(files).findings).toEqual([]);
+  });
+
   it("fails preview when the site is open to crawlers", () => {
     expect(errorsFor(run(GOOD, { mode: "preview" }), "indexing")).toHaveLength(1);
   });
