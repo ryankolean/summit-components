@@ -92,13 +92,18 @@ Bodies are read as a stream and the read stops at a limit: 500 KiB for
 robots.txt and 2 MiB for the page (a note says when the page was cut). The
 crawler user-agent requests read no body.
 
-A redirect from a public host to an internal address is not followed: a
-loopback, link-local or private-range address, a `localhost` name, or a name
-that resolves to one of those (each redirect target's name is resolved once).
-On the page that is exit 3 with a "cannot follow" message; on robots.txt it is
-an error finding. `--allow-private` turns the refusal off. An address that is
-internal to begin with, such as `http://localhost:4321/`, is the caller's
-choice and needs no flag.
+A redirect from a public host to an internal address is not followed. Internal
+means loopback, link-local, private (10/8, 172.16/12, 192.168/16, 100.64/10),
+unspecified, IPv6 unique-local, link-local and site-local, an IPv4 address of
+those kinds carried inside IPv6 (mapped, compatible, NAT64, 6to4), a
+`localhost` name, or a name that resolves to any of them. Each redirect
+target's name is resolved once, and a name that cannot be resolved is refused
+too. On the page that is exit 3 with a "cannot follow" message; on robots.txt
+it is an error finding. `--allow-private` turns the refusal off. A start
+address that is internal as written, an internal IP such as
+`http://192.168.1.10/` or a localhost name such as `http://localhost:4321/`,
+is the caller's choice and needs no flag. What a public name resolves to never
+counts as that choice.
 
 ### What it can't prove
 
@@ -108,11 +113,12 @@ choice and needs no flag.
   address, so a host may wave the real one through and refuse the copy, or
   the other way round. Treat the warning as a reason to look at the host's bot
   settings.
-- The internal-address refusal is a guard, not a sandbox. The name is resolved
-  for the check and again by the request, with no address pinning, so a DNS
-  answer that changes between the two (DNS rebinding) is not covered. Do not
-  run it on addresses from people you do not trust from a machine that can
-  reach private services.
+- **The redirect guard does not pin the connection.** It checks the addresses
+  a redirect target resolves to before the request, and the request then
+  resolves the name again. A DNS answer that changes between the two (DNS
+  rebinding) gets past it. It is a safety net for a tool an operator runs by
+  hand or on a schedule against known sites, not a defense for a hosted
+  service that fetches addresses strangers submit.
 - It reads one page. A noindex or a block on any other page is not seen; the
   built-file `indexing` check covers every page before deploy.
 - It sees the site from one network at one moment. Rules by country, rate

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CRAWLERS, evaluateRobots, main, matchesPattern, monitor, MonitorError, parseRobots, type BodyLike, type FetchLike, type LookupLike } from "@summit/checks";
+import { CRAWLERS, evaluateRobots, internalAddress, main, matchesPattern, monitor, MonitorError, parseRobots, type BodyLike, type FetchLike, type LookupLike } from "@summit/checks";
 
 // No test may resolve a real name either: the monitor's default resolver is replaced by one that throws.
 vi.mock("node:dns/promises", () => ({
@@ -293,8 +293,8 @@ describe("monitor: redirects to internal addresses", () => {
       ["http://10.0.0.5/", "private range"],
       ["http://172.16.0.1/", "private range"],
       ["http://192.168.1.1/", "private range"],
-      ["http://[::ffff:127.0.0.1]/", "loopback"],
-      ["http://[fd00::1]/", "private range"],
+      ["http://[::ffff:127.0.0.1]/", "IPv4-mapped 127.0.0.1, loopback"],
+      ["http://[fd00::1]/", "unique local"],
       ["http://[fe80::1]/", "link-local"],
       ["http://localhost:3000/", "localhost name"],
       ["http://app.localhost/", "localhost name"],
@@ -309,6 +309,84 @@ describe("monitor: redirects to internal addresses", () => {
     }
   });
 
+  it("classifies every internal family from the address bytes", () => {
+    const cases: Array<[string, string | undefined]> = [
+      // IPv4
+      ["127.0.0.1", "loopback"],
+      ["127.255.255.254", "loopback"],
+      ["0.0.0.0", "unspecified"],
+      ["169.254.169.254", "link-local"],
+      ["10.255.0.1", "private range"],
+      ["172.16.0.1", "private range"],
+      ["172.31.255.255", "private range"],
+      ["192.168.0.1", "private range"],
+      ["100.64.0.1", "shared address space"],
+      ["100.127.255.255", "shared address space"],
+      // IPv4 just outside each range
+      ["126.255.255.255", undefined],
+      ["128.0.0.1", undefined],
+      ["169.253.0.1", undefined],
+      ["11.0.0.1", undefined],
+      ["172.15.255.255", undefined],
+      ["172.32.0.1", undefined],
+      ["192.167.0.1", undefined],
+      ["100.63.255.255", undefined],
+      ["100.128.0.1", undefined],
+      ["93.184.216.34", undefined],
+      // IPv6
+      ["::1", "loopback"],
+      ["0:0:0:0:0:0:0:1", "loopback"],
+      ["::", "unspecified"],
+      ["fe80::1", "link-local"],
+      ["febf::1", "link-local"],
+      ["fe80::1%eth0", "link-local"],
+      ["fc00::1", "unique local"],
+      ["fdff:ffff::1", "unique local"],
+      ["fec0::1", "site-local"],
+      ["feff::1", "site-local"],
+      ["64:ff9b:1::1", "local-use NAT64"],
+      ["64:ff9b:1:ffff::5db8:d822", "local-use NAT64"],
+      ["[::1]", "loopback"],
+      // IPv4 inside IPv6: the IPv4 is taken out and judged
+      ["::ffff:127.0.0.1", "IPv4-mapped 127.0.0.1, loopback"],
+      ["::ffff:7f00:1", "IPv4-mapped 127.0.0.1, loopback"],
+      ["::ffff:a9fe:a9fe", "IPv4-mapped 169.254.169.254, link-local"],
+      ["0:0:0:0:0:ffff:c0a8:101", "IPv4-mapped 192.168.1.1, private range"],
+      ["::10.0.0.1", "IPv4-compatible 10.0.0.1, private range"],
+      ["::7f00:1", "IPv4-compatible 127.0.0.1, loopback"],
+      ["64:ff9b::7f00:1", "NAT64 127.0.0.1, loopback"],
+      ["64:ff9b::192.168.1.1", "NAT64 192.168.1.1, private range"],
+      ["2002:7f00:1::", "6to4 127.0.0.1, loopback"],
+      ["2002:a00:1::1", "6to4 10.0.0.1, private range"],
+      ["2002:6440:1::1", "6to4 100.64.0.1, shared address space"],
+      // public, including a public IPv4 inside IPv6
+      ["2606:2800:220:1:248:1893:25c8:1946", undefined],
+      ["::ffff:93.184.216.34", undefined],
+      ["64:ff9b::5db8:d822", undefined],
+      ["2002:5db8:d822::1", undefined],
+      ["fbff::1", undefined],
+      ["not an address", undefined],
+    ];
+    for (const [address, why] of cases) expect(internalAddress(address), address).toBe(why);
+  });
+
+  it("refuses redirects to IPv4 carried inside IPv6 and to site-local addresses", async () => {
+    for (const [target, why] of [
+      ["http://[::ffff:a9fe:a9fe]/", "IPv4-mapped 169.254.169.254, link-local"],
+      ["http://[::7f00:1]/", "IPv4-compatible 127.0.0.1, loopback"],
+      ["http://[64:ff9b::a00:1]/", "NAT64 10.0.0.1, private range"],
+      ["http://[64:ff9b:1::1]/", "local-use NAT64"],
+      ["http://[2002:c0a8:101::1]/", "6to4 192.168.1.1, private range"],
+      ["http://[fec0::1]/", "site-local"],
+      ["http://100.64.0.1/", "shared address space"],
+      ["http://0.0.0.0/", "unspecified"],
+    ] as const) {
+      const { fetch, calls } = redirectTo(target);
+      await expect(monitor(HOME, { fetch, lookup: publicLookup }), target).rejects.toThrow(`an internal address (${why}); pass --allow-private to follow it`);
+      expect(calls, target).toHaveLength(1);
+    }
+  });
+
   it("resolves a redirect target's name once and refuses it when any address is internal", async () => {
     const { fetch, calls } = redirectTo("https://intranet.example.com/");
     const seen: string[] = [];
@@ -320,8 +398,45 @@ describe("monitor: redirects to internal addresses", () => {
     expect(output).toEqual([
       "cannot reach https://example.com/: cannot follow: https://example.com/ redirects to https://intranet.example.com/, an internal address (resolves to 10.1.2.3, private range); pass --allow-private to follow it",
     ]);
-    expect(seen).toEqual(["intranet.example.com", "example.com"]);
+    expect(seen).toEqual(["intranet.example.com"]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("does not exempt a start host because of what its name resolves to", async () => {
+    // The start name resolves to a private address; that is a DNS answer, not the caller's choice, so the guard stays on.
+    const seen: string[] = [];
+    const lookup: LookupLike = async (hostname) => {
+      seen.push(hostname);
+      return ["10.0.0.7"];
+    };
+    const { fetch, calls } = redirectTo("http://127.0.0.1/");
+    await expect(monitor(HOME, { fetch, lookup })).rejects.toThrow("an internal address (loopback)");
+    expect(seen).toEqual([]); // the start host is never resolved to decide this
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses a redirect target whose name cannot be resolved", async () => {
+    const failing: LookupLike = async () => {
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+    };
+    const { fetch, calls } = redirectTo("https://other.example.com/");
+    await expect(monitor(HOME, { fetch, lookup: failing })).rejects.toThrow(
+      "cannot follow: https://example.com/ redirects to https://other.example.com/, an internal address (the name could not be resolved to check it: getaddrinfo ENOTFOUND); pass --allow-private to follow it",
+    );
+    const none = redirectTo("https://other.example.com/");
+    await expect(monitor(HOME, { fetch: none.fetch, lookup: async () => [] })).rejects.toThrow("the name resolved to no address, so it could not be checked");
+    expect(calls).toHaveLength(1);
+    expect(none.calls).toHaveLength(1);
+  });
+
+  it("exempts a start address that is an internal IP literal", async () => {
+    const { fetch } = fakeFetch({
+      "http://192.168.1.10/": { status: 302, headers: { location: "http://127.0.0.1:8080/" } },
+      "http://127.0.0.1:8080/": { body: PAGE },
+      "http://127.0.0.1:8080/robots.txt": { body: OPEN_ROBOTS },
+    });
+    const report = await monitor("http://192.168.1.10/", { fetch, lookup: publicLookup });
+    expect(report.finalUrl).toBe("http://127.0.0.1:8080/");
   });
 
   it("follows the redirect with --allow-private", async () => {
@@ -334,7 +449,7 @@ describe("monitor: redirects to internal addresses", () => {
     expect(output.join("\n")).toContain("note: redirected to http://127.0.0.1:8080/");
   });
 
-  it("leaves a start address that is itself internal alone", async () => {
+  it("exempts a start address that is a localhost name", async () => {
     const { fetch } = fakeFetch({
       "http://localhost:4321/": { status: 302, headers: { location: "http://127.0.0.1:4321/" } },
       "http://127.0.0.1:4321/": { body: PAGE },
@@ -352,10 +467,10 @@ describe("monitor: redirects to internal addresses", () => {
     expect(calls.some((c) => c.url.includes("169.254"))).toBe(false);
   });
 
-  it("fails the test run on a real DNS lookup when no resolver is passed", async () => {
-    const { fetch } = redirectTo("https://other.example.com/");
-    // The mocked node:dns throws; the monitor treats an unresolved name as public and the fake fetch then rejects the unknown address.
-    await expect(monitor(HOME, { fetch })).rejects.toThrow("unexpected request to https://other.example.com/");
+  it("never reaches real DNS: the default resolver is mocked to throw, and that is a refusal", async () => {
+    const { fetch, calls } = redirectTo("https://other.example.com/");
+    await expect(monitor(HOME, { fetch })).rejects.toThrow("the name could not be resolved to check it: a test made a real DNS lookup");
+    expect(calls).toHaveLength(1);
   });
 });
 

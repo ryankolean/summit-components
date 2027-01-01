@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { parse } from "node-html-parser";
 import { CRAWLERS, type Crawler } from "./crawlers.js";
 import { CLOUDFLARE_MARKER, evaluateRobots, formatRule, parseRobots, type Robots, type RobotsVerdict } from "./robots.js";
@@ -85,46 +85,100 @@ async function readBody(body: BodyLike | null, limit: number): Promise<{ text: s
   return { text: new TextDecoder().decode(bytes.subarray(0, limit)), truncated };
 }
 
-/** Why an IP address is internal (loopback, link-local, private), or undefined for a public one. */
+const blockList = (family: "ipv4" | "ipv6", ...subnets: Array<[string, number]>) => {
+  const list = new BlockList();
+  for (const [net, prefix] of subnets) list.addSubnet(net, prefix, family);
+  return list;
+};
+
+/** Address ranges a public site has no business redirecting to, with the word the message uses. */
+const INTERNAL_V4: Array<[BlockList, string]> = [
+  [blockList("ipv4", ["127.0.0.0", 8]), "loopback"],
+  [blockList("ipv4", ["0.0.0.0", 8]), "unspecified"],
+  [blockList("ipv4", ["169.254.0.0", 16]), "link-local"],
+  [blockList("ipv4", ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16]), "private range"],
+  [blockList("ipv4", ["100.64.0.0", 10]), "shared address space"],
+];
+const INTERNAL_V6: Array<[BlockList, string]> = [
+  [blockList("ipv6", ["::1", 128]), "loopback"],
+  [blockList("ipv6", ["::", 128]), "unspecified"],
+  [blockList("ipv6", ["fe80::", 10]), "link-local"],
+  [blockList("ipv6", ["fc00::", 7]), "unique local"],
+  [blockList("ipv6", ["fec0::", 10]), "site-local"],
+  // The local-use NAT64 prefix is never a public address, wherever the IPv4 sits inside it.
+  [blockList("ipv6", ["64:ff9b:1::", 48]), "local-use NAT64"],
+];
+/** IPv6 ranges that carry an IPv4 address, and the byte where it starts. */
+const EMBEDDED_V4: Array<[BlockList, number, string]> = [
+  [blockList("ipv6", ["::ffff:0:0", 96]), 12, "IPv4-mapped"],
+  [blockList("ipv6", ["::", 96]), 12, "IPv4-compatible"],
+  [blockList("ipv6", ["64:ff9b::", 96]), 12, "NAT64"],
+  [blockList("ipv6", ["2002::", 16]), 2, "6to4"],
+];
+
+/** The 16 bytes of an IPv6 address that net.isIP has already accepted. */
+function ipv6Bytes(ip: string): number[] {
+  let text = ip;
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head = "", tail] = text.split("::");
+  const groups = (part: string) => (part ? part.split(":").map((g) => parseInt(g, 16)) : []);
+  const front = groups(head);
+  const back = tail === undefined ? [] : groups(tail);
+  const words = [...front, ...new Array<number>(8 - front.length - back.length).fill(0), ...back];
+  return words.flatMap((w) => [w >> 8, w & 255]);
+}
+
+/**
+ * Why an IP address is internal (loopback, link-local, private and the like),
+ * or undefined for a public one. An IPv4 address carried inside an IPv6 one
+ * is taken out and judged as IPv4.
+ */
 export function internalAddress(address: string): string | undefined {
-  const ip = address.replace(/^\[|\]$/g, "").toLowerCase();
-  if (isIP(ip) === 4) {
-    const [a = 0, b = 0] = ip.split(".").map(Number);
-    if (a === 127) return "loopback";
-    if (a === 0) return "unspecified";
-    if (a === 169 && b === 254) return "link-local";
-    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "private range";
-    if (a === 100 && b >= 64 && b <= 127) return "shared address space";
-    return undefined;
+  const ip = address.replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  const family = isIP(ip);
+  if (family === 4) return INTERNAL_V4.find(([list]) => list.check(ip, "ipv4"))?.[1];
+  if (family !== 6) return undefined;
+  const direct = INTERNAL_V6.find(([list]) => list.check(ip, "ipv6"))?.[1];
+  if (direct) return direct;
+  for (const [list, offset, label] of EMBEDDED_V4) {
+    if (!list.check(ip, "ipv6")) continue;
+    const v4 = ipv6Bytes(ip).slice(offset, offset + 4).join(".");
+    const why = internalAddress(v4);
+    if (why) return `${label} ${v4}, ${why}`;
   }
-  if (isIP(ip) !== 6) return undefined;
-  if (ip === "::1") return "loopback";
-  if (ip === "::") return "unspecified";
-  // IPv4-mapped, as "::ffff:127.0.0.1" or the "::ffff:7f00:1" form a URL prints.
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
-  if (dotted) return internalAddress(dotted[1]!);
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
-  if (hex) {
-    const hi = parseInt(hex[1]!, 16);
-    const lo = parseInt(hex[2]!, 16);
-    return internalAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-  }
-  if (/^fe[89ab]/.test(ip)) return "link-local";
-  if (/^f[cd]/.test(ip)) return "private range";
   return undefined;
 }
 
-/** Why a host is internal, or undefined. IP literals and localhost names are judged directly; other names are resolved once. */
+/** "localhost" and names under it. */
+const isLocalhostName = (host: string) => host === "localhost" || host.endsWith(".localhost");
+const bareHost = (hostname: string) => hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+
+/** Internal by what is written, with no DNS: an internal IP literal or a localhost name. */
+function internalLiteral(hostname: string): string | undefined {
+  const host = bareHost(hostname);
+  if (isLocalhostName(host)) return "localhost name";
+  return isIP(host) ? internalAddress(host) : undefined;
+}
+
+/**
+ * Why a redirect target is refused, or undefined when it may be followed. IP
+ * literals and localhost names are judged as written; any other name is
+ * resolved once, and a name that cannot be resolved is refused, not passed.
+ */
 async function internalHost(hostname: string, lookup: LookupLike): Promise<string | undefined> {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost")) return "localhost name";
-  if (isIP(host)) return internalAddress(host);
+  const host = bareHost(hostname);
+  if (isLocalhostName(host) || isIP(host)) return internalLiteral(host);
   let addresses: string[];
   try {
     addresses = await lookup(host);
-  } catch {
-    return undefined; // a name that does not resolve fails at the request, with its own message
+  } catch (error) {
+    return `the name could not be resolved to check it: ${reason(error)}`;
   }
+  if (!addresses.length) return "the name resolved to no address, so it could not be checked";
   for (const address of addresses) {
     const why = internalAddress(address);
     if (why) return `resolves to ${address}, ${why}`;
@@ -229,17 +283,17 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
   }
 
   // A public site that redirects to an internal address is not followed, so a
-  // hostile redirect cannot point this machine at its own network. A start
-  // address that is itself internal was the caller's choice and is left alone.
+  // hostile redirect cannot point this machine at its own network. Only a
+  // start address that is internal as written (an internal IP literal or a
+  // localhost name) is exempt: that was the caller's choice. What a public
+  // name resolves to never exempts it.
+  const exempt = Boolean(options.allowPrivate) || internalLiteral(start.hostname) !== undefined;
   const verdicts = new Map<string, Promise<string | undefined>>();
-  const internal = (hostname: string) => {
-    if (!verdicts.has(hostname)) verdicts.set(hostname, internalHost(hostname, lookup));
-    return verdicts.get(hostname)!;
-  };
   async function checkRedirect(from: URL, to: URL) {
-    if (options.allowPrivate || to.hostname === start.hostname) return;
-    const why = await internal(to.hostname);
-    if (why && !(await internal(start.hostname))) {
+    if (exempt || to.hostname === start.hostname) return;
+    if (!verdicts.has(to.hostname)) verdicts.set(to.hostname, internalHost(to.hostname, lookup));
+    const why = await verdicts.get(to.hostname)!;
+    if (why) {
       throw new MonitorError("unreachable", `cannot follow: ${from.href} redirects to ${to.href}, an internal address (${why}); pass --allow-private to follow it`);
     }
   }
