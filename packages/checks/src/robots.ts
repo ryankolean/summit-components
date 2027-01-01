@@ -70,13 +70,31 @@ export function parseRobots(text: string): Robots {
   return robots;
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Longer patterns and paths are cut to this many characters, so one match costs a bounded amount of work. */
+export const MAX_MATCH_LENGTH = 2048;
 
-/** "*" matches any run of characters and a trailing "$" anchors the end; everything else is a prefix match. */
-function matches(pattern: string, path: string): boolean {
+/**
+ * "*" matches any run of characters and a trailing "$" anchors the end;
+ * everything else is a prefix match. Scans with indexOf, piece by piece, so a
+ * hostile pattern from a live site cannot make it backtrack.
+ */
+export function matchesPattern(rawPattern: string, rawPath: string): boolean {
+  const pattern = rawPattern.slice(0, MAX_MATCH_LENGTH);
+  const path = rawPath.slice(0, MAX_MATCH_LENGTH);
   const anchored = pattern.endsWith("$");
-  const body = (anchored ? pattern.slice(0, -1) : pattern).replace(/\*+/g, "*");
-  return new RegExp(`^${body.split("*").map(escapeRegExp).join(".*")}${anchored ? "$" : ""}`, "s").test(path);
+  const parts = (anchored ? pattern.slice(0, -1) : pattern).split("*");
+  const first = parts[0]!;
+  if (!path.startsWith(first)) return false;
+  if (parts.length === 1) return !anchored || path.length === first.length;
+  let pos = first.length;
+  for (const part of parts.slice(1, -1)) {
+    const at = path.indexOf(part, pos);
+    if (at < 0) return false;
+    pos = at + part.length;
+  }
+  const last = parts[parts.length - 1]!;
+  if (!anchored) return path.indexOf(last, pos) >= 0;
+  return path.length - last.length >= pos && path.endsWith(last);
 }
 
 export interface RobotsVerdict {
@@ -104,7 +122,7 @@ export function evaluateRobots(robots: Robots, token: string, path = "/"): Robot
   if (!groups.length) return { allowed: true, group: "none" };
   let best: RobotsRule | undefined;
   for (const rule of groups.flatMap((g) => g.rules)) {
-    if (!rule.pattern || !matches(rule.pattern, path)) continue;
+    if (!rule.pattern || !matchesPattern(rule.pattern, path)) continue;
     if (
       !best ||
       rule.pattern.length > best.pattern.length ||

@@ -1,12 +1,12 @@
 import { parseArgs } from "node:util";
-import { formatMonitorReport, monitor, MonitorError, type FetchLike } from "./monitor.js";
+import { formatMonitorReport, monitor, MonitorError, type FetchLike, type LookupLike } from "./monitor.js";
 import { formatReport } from "./report.js";
 import { runChecks } from "./run.js";
 import { loadSite } from "./site.js";
 import type { Mode } from "./types.js";
 
 const USAGE = `usage: summit-checks <audit|gate> <dir> [options]
-       summit-checks monitor <url> [--timeout <ms>] [--json]
+       summit-checks monitor <url> [--timeout <ms>] [--allow-private] [--json]
 
   audit     report only, always exits 0
   gate      exit 1 when any check reports an error
@@ -22,13 +22,15 @@ options:
   --allow-noindex <path>   page allowed to be noindex in production (repeatable)
   --ignore <prefix>        path prefix to skip (repeatable)
   --timeout <ms>           monitor: time allowed per request (default 10000)
+  --allow-private          monitor: follow a redirect from a public host to a
+                           loopback, link-local or private address
   --json                   print the full report as JSON`;
 
 /**
  * The checks CLI as a function, so `summit check` can delegate to it. Resolves
- * to the exit code. `deps.fetch` replaces the network for `monitor` in tests.
+ * to the exit code. `deps` replaces the network and DNS for `monitor` in tests.
  */
-export async function main(argv: string[], deps: { fetch?: FetchLike } = {}): Promise<number> {
+export async function main(argv: string[], deps: { fetch?: FetchLike; lookup?: LookupLike } = {}): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -39,6 +41,7 @@ export async function main(argv: string[], deps: { fetch?: FetchLike } = {}): Pr
       ignore: { type: "string", multiple: true },
       json: { type: "boolean" },
       timeout: { type: "string" },
+      "allow-private": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -55,7 +58,12 @@ export async function main(argv: string[], deps: { fetch?: FetchLike } = {}): Pr
       return 2;
     }
     try {
-      const report = await monitor(dir, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+      const report = await monitor(dir, {
+        ...(deps.fetch ? { fetch: deps.fetch } : {}),
+        ...(deps.lookup ? { lookup: deps.lookup } : {}),
+        ...(timeoutMs ? { timeoutMs } : {}),
+        allowPrivate: Boolean(values["allow-private"]),
+      });
       console.log(values.json ? JSON.stringify(report, null, 2) : formatMonitorReport(report));
       return report.errorCount > 0 ? 1 : 0;
     } catch (error) {

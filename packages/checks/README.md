@@ -39,6 +39,9 @@ summit-checks monitor https://example.com/
 summit-checks monitor https://example.com/ --json --timeout 5000
 ```
 
+Options: `--timeout <ms>` (per request, default 10000), `--allow-private`
+(see below), `--json`.
+
 The built-file checks cannot see what the host adds. Cloudflare's managed
 robots.txt puts its own rules ahead of the site's file on the live site only,
 and its AI crawler settings can refuse a crawler outright. `monitor` fetches
@@ -54,6 +57,7 @@ reports:
 | warning | robots.txt is missing (any other 4xx). Crawlers read that as everything allowed |
 | warning | the page answers a normal request but refuses one that uses a crawler's user agent |
 | warning | an https address redirects to plain http |
+| warning | robots.txt is larger than 500 KiB. Only that much is read and parsed, as RFC 9309 asks of crawlers |
 
 When the live robots.txt has a `# BEGIN Cloudflare Managed content` block, the
 report names it, and says whether the blocking rule sits inside it. A rule
@@ -84,6 +88,18 @@ once, then the page once per crawler user agent the companies publish
 site with no redirects. Redirects are followed between http and https only and
 the final address is printed.
 
+Bodies are read as a stream and the read stops at a limit: 500 KiB for
+robots.txt and 2 MiB for the page (a note says when the page was cut). The
+crawler user-agent requests read no body.
+
+A redirect from a public host to an internal address is not followed: a
+loopback, link-local or private-range address, a `localhost` name, or a name
+that resolves to one of those (each redirect target's name is resolved once).
+On the page that is exit 3 with a "cannot follow" message; on robots.txt it is
+an error finding. `--allow-private` turns the refusal off. An address that is
+internal to begin with, such as `http://localhost:4321/`, is the caller's
+choice and needs no flag.
+
 ### What it can't prove
 
 - **A refused crawler user agent is not proof the real crawler is blocked, and
@@ -92,6 +108,11 @@ the final address is printed.
   address, so a host may wave the real one through and refuse the copy, or
   the other way round. Treat the warning as a reason to look at the host's bot
   settings.
+- The internal-address refusal is a guard, not a sandbox. The name is resolved
+  for the check and again by the request, with no address pinning, so a DNS
+  answer that changes between the two (DNS rebinding) is not covered. Do not
+  run it on addresses from people you do not trust from a machine that can
+  reach private services.
 - It reads one page. A noindex or a block on any other page is not seen; the
   built-file `indexing` check covers every page before deploy.
 - It sees the site from one network at one moment. Rules by country, rate

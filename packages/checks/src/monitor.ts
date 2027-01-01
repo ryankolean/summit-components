@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { parse } from "node-html-parser";
 import { CRAWLERS, type Crawler } from "./crawlers.js";
 import { CLOUDFLARE_MARKER, evaluateRobots, formatRule, parseRobots, type Robots, type RobotsVerdict } from "./robots.js";
@@ -7,12 +9,23 @@ import type { Finding } from "./types.js";
 export type FetchLike = (
   url: string,
   init: { method: "GET"; headers: Record<string, string>; redirect: "manual"; signal: AbortSignal },
-) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
+) => Promise<{ status: number; headers: { get(name: string): string | null }; body: BodyLike | null }>;
+
+/** The part of a response body stream the monitor reads. */
+export interface BodyLike {
+  getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> };
+}
+
+/** Resolves a host name to its addresses. Tests pass a fake; the CLI uses node:dns. */
+export type LookupLike = (hostname: string) => Promise<string[]>;
 
 export interface MonitorOptions {
   fetch?: FetchLike;
   /** Per request, including the body. Default 10000. */
   timeoutMs?: number;
+  lookup?: LookupLike;
+  /** Follow a redirect from a public host to a loopback, link-local or private address. Default false. */
+  allowPrivate?: boolean;
 }
 
 export interface MonitorReport {
@@ -39,8 +52,87 @@ export class MonitorError extends Error {
 
 const NORMAL_USER_AGENT = "Mozilla/5.0 (compatible; summit-checks monitor; +https://github.com/ryankolean/summit-components)";
 const MAX_REDIRECTS = 5;
-/** RFC 9309 asks parsers to read at least 500 kibibytes; more than that is cut off. */
-const ROBOTS_LIMIT = 500 * 1024;
+/** RFC 9309 asks parsers to read at least 500 kibibytes; the read stops there. */
+export const ROBOTS_LIMIT = 500 * 1024;
+/** The read of the page stops here; robots meta tags sit in the head, far below it. */
+export const PAGE_LIMIT = 2 * 1024 * 1024;
+
+/** Meta tags past this many are not read. */
+const MAX_META_TAGS = 500;
+
+/** Reads at most `limit` bytes of a body, then cancels the stream. */
+async function readBody(body: BodyLike | null, limit: number): Promise<{ text: string; truncated: boolean }> {
+  if (!body) return { text: "", truncated: false };
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total <= limit) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.length;
+    }
+  }
+  const truncated = total > limit;
+  if (truncated) await reader.cancel().catch(() => undefined);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { text: new TextDecoder().decode(bytes.subarray(0, limit)), truncated };
+}
+
+/** Why an IP address is internal (loopback, link-local, private), or undefined for a public one. */
+export function internalAddress(address: string): string | undefined {
+  const ip = address.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isIP(ip) === 4) {
+    const [a = 0, b = 0] = ip.split(".").map(Number);
+    if (a === 127) return "loopback";
+    if (a === 0) return "unspecified";
+    if (a === 169 && b === 254) return "link-local";
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "private range";
+    if (a === 100 && b >= 64 && b <= 127) return "shared address space";
+    return undefined;
+  }
+  if (isIP(ip) !== 6) return undefined;
+  if (ip === "::1") return "loopback";
+  if (ip === "::") return "unspecified";
+  // IPv4-mapped, as "::ffff:127.0.0.1" or the "::ffff:7f00:1" form a URL prints.
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (dotted) return internalAddress(dotted[1]!);
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  if (hex) {
+    const hi = parseInt(hex[1]!, 16);
+    const lo = parseInt(hex[2]!, 16);
+    return internalAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  if (/^fe[89ab]/.test(ip)) return "link-local";
+  if (/^f[cd]/.test(ip)) return "private range";
+  return undefined;
+}
+
+/** Why a host is internal, or undefined. IP literals and localhost names are judged directly; other names are resolved once. */
+async function internalHost(hostname: string, lookup: LookupLike): Promise<string | undefined> {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return "localhost name";
+  if (isIP(host)) return internalAddress(host);
+  let addresses: string[];
+  try {
+    addresses = await lookup(host);
+  } catch {
+    return undefined; // a name that does not resolve fails at the request, with its own message
+  }
+  for (const address of addresses) {
+    const why = internalAddress(address);
+    if (why) return `resolves to ${address}, ${why}`;
+  }
+  return undefined;
+}
+
+const nodeLookup: LookupLike = async (hostname) => (await dnsLookup(hostname, { all: true })).map((a) => a.address);
 
 const SEARCH_TOKENS = new Set(CRAWLERS.filter((c) => c.class === "search").map((c) => c.token.toLowerCase()));
 const ALL_TOKENS = new Set(CRAWLERS.map((c) => c.token.toLowerCase()));
@@ -125,6 +217,7 @@ function robotsFindings(robots: Robots, path: string): Finding[] {
 export async function monitor(input: string, options: MonitorOptions = {}): Promise<MonitorReport> {
   const fetchImpl = options.fetch ?? (globalThis.fetch as FetchLike);
   const timeoutMs = options.timeoutMs ?? 10_000;
+  const lookup = options.lookup ?? nodeLookup;
   let start: URL;
   try {
     start = new URL(input);
@@ -135,9 +228,25 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
     throw new MonitorError("usage", `only http and https URLs can be monitored, got ${start.protocol}//`);
   }
 
+  // A public site that redirects to an internal address is not followed, so a
+  // hostile redirect cannot point this machine at its own network. A start
+  // address that is itself internal was the caller's choice and is left alone.
+  const verdicts = new Map<string, Promise<string | undefined>>();
+  const internal = (hostname: string) => {
+    if (!verdicts.has(hostname)) verdicts.set(hostname, internalHost(hostname, lookup));
+    return verdicts.get(hostname)!;
+  };
+  async function checkRedirect(from: URL, to: URL) {
+    if (options.allowPrivate || to.hostname === start.hostname) return;
+    const why = await internal(to.hostname);
+    if (why && !(await internal(start.hostname))) {
+      throw new MonitorError("unreachable", `cannot follow: ${from.href} redirects to ${to.href}, an internal address (${why}); pass --allow-private to follow it`);
+    }
+  }
+
   let requests = 0;
   /** One GET with a timeout, following at most MAX_REDIRECTS redirects by hand so each hop can be checked. */
-  async function get(from: URL, userAgent: string, wantBody: boolean) {
+  async function get(from: URL, userAgent: string, bodyLimit: number) {
     let url = from;
     for (let hop = 0; ; hop++) {
       const controller = new AbortController();
@@ -152,14 +261,15 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
         });
         const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
         if (!location) {
-          const body = wantBody ? await res.text() : "";
-          return { status: res.status, headers: res.headers, body, url };
+          const { text, truncated } = bodyLimit ? await readBody(res.body, bodyLimit) : { text: "", truncated: false };
+          return { status: res.status, headers: res.headers, body: text, truncated, url };
         }
         if (hop === MAX_REDIRECTS) throw new MonitorError("unreachable", `more than ${MAX_REDIRECTS} redirects, last to ${location}`);
         const next = new URL(location, url);
         if (next.protocol !== "http:" && next.protocol !== "https:") {
           throw new MonitorError("unreachable", `${url.href} redirects to ${next.protocol}//, which is not http or https`);
         }
+        await checkRedirect(url, next);
         url = next;
       } catch (error) {
         if (controller.signal.aborted) throw new MonitorError("unreachable", `no answer from ${url.href} within ${timeoutMs} ms`);
@@ -173,7 +283,7 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
 
   let page: Awaited<ReturnType<typeof get>>;
   try {
-    page = await get(start, NORMAL_USER_AGENT, true);
+    page = await get(start, NORMAL_USER_AGENT, PAGE_LIMIT);
   } catch (error) {
     throw new MonitorError("unreachable", reason(error));
   }
@@ -185,19 +295,21 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
   const notes: string[] = [];
   const path = `${page.url.pathname}${page.url.search}`;
   if (page.url.href !== start.href) notes.push(`redirected to ${page.url.href}`);
+  if (page.truncated) notes.push(`the page is larger than ${PAGE_LIMIT / 1024 / 1024} MiB; the read was truncated there, and only that part was searched for robots meta tags`);
   if (start.protocol === "https:" && page.url.protocol === "http:") {
     findings.push({ check: "live-redirect", severity: "warn", message: `the https address redirects to plain http: ${page.url.href}` });
   }
 
   // noindex, in the response header and in the page.
   findings.push(...noindexFinding("the X-Robots-Tag header", noindexScopes(page.headers.get("x-robots-tag") ?? "")));
-  const metaScopes = parse(page.body)
-    .querySelectorAll("meta")
-    .flatMap((m) => {
-      const name = (m.getAttribute("name") ?? "").trim().toLowerCase();
-      if (name !== "robots" && !ALL_TOKENS.has(name)) return [];
-      return noindexScopes(m.getAttribute("content") ?? "", name === "robots" ? "*" : name);
-    });
+  // Only the meta tags are parsed, each on its own: parsing a whole page that
+  // was cut off mid-document is slow, and a page can be made to be slow.
+  const metaScopes = (page.body.match(/<meta\b[^<>]*>/gi) ?? []).slice(0, MAX_META_TAGS).flatMap((tag) => {
+    const m = parse(tag).querySelector("meta");
+    const name = (m?.getAttribute("name") ?? "").trim().toLowerCase();
+    if (name !== "robots" && !ALL_TOKENS.has(name)) return [];
+    return noindexScopes(m?.getAttribute("content") ?? "", name === "robots" ? "*" : name);
+  });
   findings.push(...noindexFinding("a robots meta tag", [...new Set(metaScopes)]));
 
   // robots.txt, from the host the page ended on.
@@ -208,9 +320,12 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
     message: `${robotsUrl.href} ${what}; crawlers treat a robots.txt they cannot read as Disallow: / until it recovers (RFC 9309 section 2.3.1.4)`,
   });
   try {
-    const res = await get(robotsUrl, NORMAL_USER_AGENT, true);
+    const res = await get(robotsUrl, NORMAL_USER_AGENT, ROBOTS_LIMIT);
     if (res.status >= 200 && res.status <= 299) {
-      const robots = parseRobots(res.body.slice(0, ROBOTS_LIMIT));
+      const robots = parseRobots(res.body);
+      if (res.truncated) {
+        findings.push({ check: "live-robots-txt", severity: "warn", message: `robots.txt is larger than ${ROBOTS_LIMIT / 1024} KiB; the read was truncated there and only that part was parsed, which is what RFC 9309 asks of crawlers (section 2.5). Rules past that point may be ignored by crawlers too` });
+      }
       if (robots.cloudflareManaged) {
         const { start: from, end: to } = robots.cloudflareManaged;
         notes.push(`robots.txt has a "${CLOUDFLARE_MARKER}" block (lines ${from} to ${to}), added by Cloudflare on the live site`);
@@ -230,7 +345,7 @@ export async function monitor(input: string, options: MonitorOptions = {}): Prom
   for (const crawler of CRAWLERS) {
     if (!crawler.userAgent) continue;
     try {
-      const res = await get(page.url, crawler.userAgent, false);
+      const res = await get(page.url, crawler.userAgent, 0);
       if (res.status >= 400) refused.push(`${crawler.token} (${res.status})`);
     } catch (error) {
       refused.push(`${crawler.token} (${reason(error)})`);

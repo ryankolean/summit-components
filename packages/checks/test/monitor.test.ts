@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CRAWLERS, evaluateRobots, main, monitor, MonitorError, parseRobots, type FetchLike } from "@summit/checks";
+import { CRAWLERS, evaluateRobots, main, matchesPattern, monitor, MonitorError, parseRobots, type BodyLike, type FetchLike, type LookupLike } from "@summit/checks";
+
+// No test may resolve a real name either: the monitor's default resolver is replaced by one that throws.
+vi.mock("node:dns/promises", () => ({
+  lookup: () => {
+    throw new Error("a test made a real DNS lookup");
+  },
+}));
 
 const HOME = "https://example.com/";
 const PAGE = `<!doctype html><html lang="en"><head><title>Example</title></head><body><h1>Example</h1></body></html>`;
@@ -46,17 +53,38 @@ interface Reply {
 }
 type Route = Reply | ((userAgent: string) => Reply);
 
+/** A body stream that hands out 64 KiB at a time and records how much was taken and whether it was cancelled. */
+function fakeBody(text: string, stats: { bytesRead: number; cancelled: boolean }): BodyLike {
+  const bytes = new TextEncoder().encode(text);
+  let offset = 0;
+  return {
+    getReader: () => ({
+      async read() {
+        if (offset >= bytes.length) return { done: true };
+        const value = bytes.subarray(offset, offset + 64 * 1024);
+        offset += value.length;
+        stats.bytesRead += value.length;
+        return { done: false, value };
+      },
+      async cancel() {
+        stats.cancelled = true;
+      },
+    }),
+  };
+}
+
 /** A fetch that answers from a table and records every request. An address that is not in the table fails the test. */
 function fakeFetch(routes: Record<string, Route>) {
-  const calls: Array<{ url: string; userAgent: string }> = [];
+  const calls: Array<{ url: string; userAgent: string; bytesRead: number; cancelled: boolean }> = [];
   const fetch: FetchLike = async (url, init) => {
     const userAgent = init.headers["user-agent"] ?? "";
-    calls.push({ url, userAgent });
+    const call = { url, userAgent, bytesRead: 0, cancelled: false };
+    calls.push(call);
     const route = routes[url];
     if (!route) throw new Error(`unexpected request to ${url}`);
     const reply = typeof route === "function" ? route(userAgent) : route;
     const headers = Object.fromEntries(Object.entries(reply.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
-    return { status: reply.status ?? 200, headers: { get: (name) => headers[name.toLowerCase()] ?? null }, text: async () => reply.body ?? "" };
+    return { status: reply.status ?? 200, headers: { get: (name) => headers[name.toLowerCase()] ?? null }, body: fakeBody(reply.body ?? "", call) };
   };
   return { fetch, calls };
 }
@@ -64,6 +92,7 @@ function fakeFetch(routes: Record<string, Route>) {
 const site = (robots: Route, home: Route = { body: PAGE }) =>
   fakeFetch({ [HOME]: home, "https://example.com/robots.txt": robots });
 
+const publicLookup: LookupLike = async () => ["93.184.216.34"];
 const run = (robots: Route, home?: Route) => monitor(HOME, { fetch: site(robots, home).fetch });
 const tokens = (cls: "search" | "training") => CRAWLERS.filter((c) => c.class === cls).map((c) => c.token);
 
@@ -217,10 +246,116 @@ describe("monitor", () => {
       "https://www.example.com/": { body: PAGE },
       "https://www.example.com/robots.txt": { body: OPEN_ROBOTS },
     });
-    const report = await monitor("http://example.com/", { fetch });
+    const report = await monitor("http://example.com/", { fetch, lookup: publicLookup });
     expect(report.finalUrl).toBe("https://www.example.com/");
     expect(report.notes).toContain("redirected to https://www.example.com/");
     expect(calls[2]!.url).toBe("https://www.example.com/robots.txt");
+  });
+});
+
+describe("monitor: large bodies", () => {
+  it("stops reading a robots.txt at 500 KiB, parses that part and says it was truncated", async () => {
+    const padding = "# padding padding padding padding padding padding padding padding\n".repeat(20_000); // about 1.3 MB
+    const { fetch, calls } = site({ body: `User-agent: Googlebot\nDisallow: /\n${padding}User-agent: Bingbot\nDisallow: /\n` });
+    const report = await monitor(HOME, { fetch });
+    const robotsCall = calls[1]!;
+    expect(robotsCall.cancelled).toBe(true);
+    expect(robotsCall.bytesRead).toBeGreaterThan(500 * 1024);
+    expect(robotsCall.bytesRead).toBeLessThanOrEqual(500 * 1024 + 64 * 1024);
+    const messages = report.findings.map((f) => f.message).join("\n");
+    expect(messages).toContain("robots.txt is larger than 500 KiB; the read was truncated there and only that part was parsed");
+    // The rule before the limit counts; the one after it was never read.
+    expect(messages).toContain("Googlebot (line 2: Disallow: /)");
+    expect(messages).not.toContain("Bingbot");
+  });
+
+  it("stops reading a page at 2 MiB and says so", async () => {
+    const big = PAGE.replace("</body>", `${"<p>filler filler filler filler</p>".repeat(100_000)}</body>`); // about 3.4 MB
+    const { fetch, calls } = site({ body: OPEN_ROBOTS }, { body: big });
+    const report = await monitor(HOME, { fetch });
+    expect(calls[0]!.cancelled).toBe(true);
+    expect(calls[0]!.bytesRead).toBeLessThanOrEqual(2 * 1024 * 1024 + 64 * 1024);
+    expect(report.notes.join("\n")).toContain("the page is larger than 2 MiB; the read was truncated there");
+    expect(report.findings).toEqual([]);
+    // The probes never read a body at all.
+    expect(calls.slice(2).every((c) => c.bytesRead === 0)).toBe(true);
+  });
+});
+
+describe("monitor: redirects to internal addresses", () => {
+  const redirectTo = (location: string) => fakeFetch({ [HOME]: { status: 302, headers: { location } } });
+
+  it("does not follow a redirect from a public host to a loopback, link-local or private address", async () => {
+    for (const [target, why] of [
+      ["http://127.0.0.1/", "loopback"],
+      ["http://[::1]:8080/", "loopback"],
+      ["http://169.254.169.254/latest/meta-data/", "link-local"],
+      ["http://10.0.0.5/", "private range"],
+      ["http://172.16.0.1/", "private range"],
+      ["http://192.168.1.1/", "private range"],
+      ["http://[::ffff:127.0.0.1]/", "loopback"],
+      ["http://[fd00::1]/", "private range"],
+      ["http://[fe80::1]/", "link-local"],
+      ["http://localhost:3000/", "localhost name"],
+      ["http://app.localhost/", "localhost name"],
+      ["http://0x7f.1/", "loopback"],
+    ] as const) {
+      const { fetch, calls } = redirectTo(target);
+      const error = await monitor(HOME, { fetch, lookup: publicLookup }).catch((e: Error) => e);
+      expect(error, target).toBeInstanceOf(MonitorError);
+      expect((error as Error).message, target).toContain("cannot follow: https://example.com/ redirects to ");
+      expect((error as Error).message, target).toContain(`an internal address (${why}); pass --allow-private to follow it`);
+      expect(calls, target).toHaveLength(1); // the internal address was never requested
+    }
+  });
+
+  it("resolves a redirect target's name once and refuses it when any address is internal", async () => {
+    const { fetch, calls } = redirectTo("https://intranet.example.com/");
+    const seen: string[] = [];
+    const lookup: LookupLike = async (hostname) => {
+      seen.push(hostname);
+      return hostname === "intranet.example.com" ? ["93.184.216.34", "10.1.2.3"] : ["93.184.216.34"];
+    };
+    expect(await main(["monitor", HOME], { fetch, lookup })).toBe(3);
+    expect(output).toEqual([
+      "cannot reach https://example.com/: cannot follow: https://example.com/ redirects to https://intranet.example.com/, an internal address (resolves to 10.1.2.3, private range); pass --allow-private to follow it",
+    ]);
+    expect(seen).toEqual(["intranet.example.com", "example.com"]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows the redirect with --allow-private", async () => {
+    const { fetch } = fakeFetch({
+      [HOME]: { status: 302, headers: { location: "http://127.0.0.1:8080/" } },
+      "http://127.0.0.1:8080/": { body: PAGE },
+      "http://127.0.0.1:8080/robots.txt": { body: OPEN_ROBOTS },
+    });
+    expect(await main(["monitor", HOME, "--allow-private"], { fetch, lookup: publicLookup })).toBe(0);
+    expect(output.join("\n")).toContain("note: redirected to http://127.0.0.1:8080/");
+  });
+
+  it("leaves a start address that is itself internal alone", async () => {
+    const { fetch } = fakeFetch({
+      "http://localhost:4321/": { status: 302, headers: { location: "http://127.0.0.1:4321/" } },
+      "http://127.0.0.1:4321/": { body: PAGE },
+      "http://127.0.0.1:4321/robots.txt": { body: OPEN_ROBOTS },
+    });
+    const report = await monitor("http://localhost:4321/", { fetch, lookup: publicLookup });
+    expect(report.finalUrl).toBe("http://127.0.0.1:4321/");
+  });
+
+  it("reports a robots.txt that redirects to an internal address instead of fetching it", async () => {
+    const { fetch, calls } = site({ status: 301, headers: { location: "http://169.254.169.254/robots.txt" } });
+    const report = await monitor(HOME, { fetch, lookup: publicLookup });
+    expect(report.errorCount).toBe(1);
+    expect(report.findings[0]!.message).toContain("could not be fetched (cannot follow: https://example.com/robots.txt redirects to http://169.254.169.254/robots.txt, an internal address (link-local)");
+    expect(calls.some((c) => c.url.includes("169.254"))).toBe(false);
+  });
+
+  it("fails the test run on a real DNS lookup when no resolver is passed", async () => {
+    const { fetch } = redirectTo("https://other.example.com/");
+    // The mocked node:dns throws; the monitor treats an unresolved name as public and the fake fetch then rejects the unknown address.
+    await expect(monitor(HOME, { fetch })).rejects.toThrow("unexpected request to https://other.example.com/");
   });
 });
 
@@ -310,6 +445,40 @@ describe("robots.txt rules (RFC 9309)", () => {
     expect(allowed(body, "GPTBot")).toBe(false);
     expect(allowed(body, "CCBot")).toBe(false);
     expect(allowed(body, "Googlebot")).toBe(true);
+  });
+
+  it("matches wildcards and the end anchor without a regular expression", () => {
+    expect(matchesPattern("/*.pdf$", "/files/a.pdf")).toBe(true);
+    expect(matchesPattern("/*.pdf$", "/files/a.pdf?x=1")).toBe(false);
+    expect(matchesPattern("/*.pdf", "/files/a.pdf?x=1")).toBe(true);
+    expect(matchesPattern("/a*b*c", "/a-b-c-d")).toBe(true);
+    expect(matchesPattern("/a*b*c", "/a-c-b")).toBe(false);
+    expect(matchesPattern("/a*a$", "/a")).toBe(false); // the two pieces may not overlap
+    expect(matchesPattern("/a*a$", "/aa")).toBe(true);
+    expect(matchesPattern("*", "/")).toBe(true);
+    expect(matchesPattern("/**", "/")).toBe(true);
+    expect(matchesPattern("/$", "/")).toBe(true);
+    expect(matchesPattern("/.", "/x")).toBe(false); // a dot is a dot
+    expect(matchesPattern("/fish", "/Fish")).toBe(false);
+  });
+
+  it("answers a hostile pattern with many wildcards quickly", () => {
+    // As a regular expression this shape (.*a.*a.*a ... against a long run of "a" that then fails) backtracks without end.
+    const hostile = `/${"*a".repeat(1_000)}$`;
+    const path = `/${"a".repeat(2_000)}b`;
+    const started = performance.now();
+    for (let i = 0; i < 50; i++) expect(matchesPattern(hostile, path)).toBe(false);
+    expect(matchesPattern(`/${"*a".repeat(500)}*b`, `/${"a".repeat(1_500)}b`)).toBe(true);
+    // Far past the length cap: still answered at once, whatever the answer.
+    const huge = `User-agent: *\nDisallow: /${"*a".repeat(200_000)}$\nDisallow: /${"*".repeat(200_000)}x\n`;
+    evaluateRobots(parseRobots(huge), "Googlebot", `/${"a".repeat(500_000)}b`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("cuts patterns and paths at 2048 characters", () => {
+    const long = `/${"a".repeat(3_000)}`;
+    expect(matchesPattern(`${long}$`, `${long}zzz`)).toBe(true); // both are compared as their first 2048 characters
+    expect(matchesPattern(`/${"a".repeat(2_000)}$`, `/${"a".repeat(2_000)}z`)).toBe(false);
   });
 
   it("allows everything when the file has no rules", () => {
