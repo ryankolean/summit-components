@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "registry:check": "node scripts/check-registry.mjs",
-    "example": "pnpm --filter @summit/hero example",
+    "example": "pnpm --filter @summit/hero --filter @summit/shop example",
     "changeset": "changeset",
     "version-packages": "changeset version && node scripts/sync-registry.mjs"
   },
@@ -24,6 +24,7 @@
     "@summit/hero": "workspace:*",
     "@summit/schemas": "workspace:*",
     "@summit/seo": "workspace:*",
+    "@summit/shop": "workspace:*",
     "@summit/tokens": "workspace:*",
     "@types/node": "^22.18.0",
     "@types/react": "^19.1.12",

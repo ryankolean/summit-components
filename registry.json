@@ -26,6 +26,32 @@
         "@summit/tokens"
       ],
       "effort": "s"
+    },
+    {
+      "name": "shop",
+      "package": "@summit/shop",
+      "version": "0.0.0",
+      "description": "Product list and cart that hands off to a hosted checkout page, with a contact link when JavaScript is off",
+      "kind": "component",
+      "stacks": [
+        "astro",
+        "next",
+        "vite",
+        "static-html",
+        "nobuild-react"
+      ],
+      "entrypoints": {
+        "react": "@summit/shop",
+        "html": "@summit/shop/html",
+        "embed": "@summit/shop/embed",
+        "css": "@summit/shop/shop.css"
+      },
+      "configSchema": "ShopConfigSchema",
+      "example": "packages/shop/example/index.html",
+      "dependsOn": [
+        "@summit/tokens"
+      ],
+      "effort": "m"
     }
   ]
 }

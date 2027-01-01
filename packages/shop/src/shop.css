@@ -1,0 +1,276 @@
+/*
+ * @summit/shop. Styles only against --summit-* tokens from @summit/tokens, with
+ * fallbacks so the component still reads correctly before tokens load.
+ *
+ * Brand tokens (from brand.json): --summit-color-*, --summit-font-*, --summit-radius.
+ * Links and outline buttons read --summit-color-link when the brand sets it.
+ *
+ * Shop tokens, for matching an existing design without overriding component
+ * rules. Set them on :root, the page, or <summit-shop>. Unset, each falls back
+ * to the default shown.
+ *
+ *   --summit-shop-max-width        width of the shop box, inline padding included;
+ *                                  the background still spans the section (100%)
+ *   --summit-shop-padding-block    clamp(2.5rem, 6vw, 5rem)
+ *   --summit-shop-padding-inline   clamp(1rem, 5vw, 4rem)
+ *   --summit-shop-gap              clamp(1rem, 3vw, 1.5rem)
+ *   --summit-shop-card-min         16rem, the narrowest a product card gets before the grid drops a column
+ *   --summit-shop-title-size       clamp(1.75rem, 4vw, 2.75rem)
+ *   --summit-shop-button-radius    --summit-radius
+ *   --summit-shop-card-radius      --summit-radius
+ *
+ * Nothing here animates, so there is no reduced-motion rule to add.
+ */
+summit-shop {
+  display: block;
+}
+
+.summit-shop {
+  padding-block: var(--summit-shop-padding-block, clamp(2.5rem, 6vw, 5rem));
+  padding-inline: calc(
+    var(--summit-shop-padding-inline, clamp(1rem, 5vw, 4rem)) +
+      max(0px, (100% - var(--summit-shop-max-width, 100%)) / 2)
+  );
+  background: var(--summit-color-bg, #ffffff);
+  color: var(--summit-color-fg, #111111);
+  font-family: var(--summit-font-body, system-ui, sans-serif);
+  line-height: 1.5;
+}
+
+.summit-shop [hidden] {
+  display: none;
+}
+
+.summit-shop__title {
+  margin: 0;
+  font-family: var(--summit-font-display, Georgia, serif);
+  font-size: var(--summit-shop-title-size, clamp(1.75rem, 4vw, 2.75rem));
+  font-weight: 400;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.summit-shop__lede {
+  max-width: 40rem;
+  margin: 0.75rem 0 0;
+  color: var(--summit-color-muted, #555555);
+}
+
+.summit-shop__products {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--summit-shop-card-min, 16rem)), 1fr));
+  gap: var(--summit-shop-gap, clamp(1rem, 3vw, 1.5rem));
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summit-shop__product {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--summit-color-muted, #555555);
+  border-radius: var(--summit-shop-card-radius, var(--summit-radius, 0));
+}
+
+.summit-shop__name {
+  margin: 0;
+  font-family: var(--summit-font-display, Georgia, serif);
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.summit-shop__price {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+
+.summit-shop__description {
+  margin: 0.5rem 0 1rem;
+  color: var(--summit-color-muted, #555555);
+  overflow-wrap: anywhere;
+}
+
+.summit-shop__description:last-child {
+  margin-bottom: 0;
+}
+
+/* Pinned to the bottom of the card, like the Add to cart button. */
+.summit-shop__sold-out {
+  margin: auto 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--summit-color-muted, #555555);
+}
+
+.summit-shop__contact {
+  margin: 2rem 0 0;
+}
+
+.summit-shop__contact-link:any-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--summit-color-link, var(--summit-color-primary, #111111));
+  text-underline-offset: 0.2em;
+}
+
+/* Everything below is added by <summit-shop>; none of it exists with JavaScript off. */
+
+.summit-shop__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem 1.25rem;
+  border: 2px solid var(--summit-color-link, var(--summit-color-primary, #111111));
+  border-radius: var(--summit-shop-button-radius, var(--summit-radius, 0));
+  background: transparent;
+  color: var(--summit-color-link, var(--summit-color-primary, #111111));
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summit-shop__button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.summit-shop__button:focus-visible,
+.summit-shop__contact-link:focus-visible {
+  outline: 3px solid var(--summit-color-accent, #0066cc);
+  outline-offset: 3px;
+}
+
+.summit-shop__button:disabled,
+.summit-shop__button[aria-disabled="true"] {
+  border-color: var(--summit-color-muted, #555555);
+  background: transparent;
+  color: var(--summit-color-muted, #555555);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.summit-shop__add,
+.summit-shop__checkout {
+  border-color: var(--summit-color-primary, #111111);
+  background: var(--summit-color-primary, #111111);
+  color: var(--summit-color-on-primary, #ffffff);
+}
+
+.summit-shop__add {
+  margin-top: auto;
+}
+
+.summit-shop__cart {
+  box-sizing: border-box;
+  max-width: 40rem;
+  margin-top: 2rem;
+  padding: 1.25rem;
+  border: 1px solid var(--summit-color-muted, #555555);
+  border-radius: var(--summit-shop-card-radius, var(--summit-radius, 0));
+}
+
+.summit-shop__cart-title {
+  margin: 0;
+  font-family: var(--summit-font-display, Georgia, serif);
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+.summit-shop__cart-empty {
+  margin: 0.5rem 0 0;
+  color: var(--summit-color-muted, #555555);
+}
+
+.summit-shop__cart-items {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summit-shop__cart-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--summit-color-muted, #555555);
+}
+
+.summit-shop__cart-name {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.summit-shop__cart-quantity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.summit-shop__step {
+  padding: 0;
+}
+
+.summit-shop__cart-count {
+  min-width: 1.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.summit-shop__cart-line {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.summit-shop__remove {
+  padding-inline: 0.75rem;
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.summit-shop__total {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--summit-color-muted, #555555);
+  font-weight: 600;
+}
+
+.summit-shop__total-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.summit-shop__checkout {
+  width: 100%;
+}
+
+.summit-shop__status {
+  min-height: 1.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.summit-shop__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

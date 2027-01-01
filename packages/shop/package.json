@@ -1,0 +1,57 @@
+{
+  "name": "@summit/shop",
+  "version": "0.0.0",
+  "description": "Product list and cart that hands off to a hosted checkout page: React component, HTML renderer and a no-build custom element with identical markup",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./html": {
+      "source": "./src/html.ts",
+      "types": "./dist/html.d.ts",
+      "import": "./dist/html.js"
+    },
+    "./embed": {
+      "source": "./src/embed.ts",
+      "types": "./dist/embed.d.ts",
+      "import": "./dist/embed.js"
+    },
+    "./config": {
+      "source": "./src/config.ts",
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js"
+    },
+    "./shop.css": "./src/shop.css"
+  },
+  "files": [
+    "dist",
+    "src/shop.css"
+  ],
+  "sideEffects": [
+    "./dist/embed.js",
+    "./src/embed.ts",
+    "*.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "example": "node example/build.mjs"
+  },
+  "dependencies": {
+    "zod": "^4.1.5"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@summit/schemas": "workspace:^",
+    "@summit/tokens": "workspace:^"
+  }
+}

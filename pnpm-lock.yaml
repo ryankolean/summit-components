@@ -26,6 +26,9 @@ importers:
       '@summit/seo':
         specifier: workspace:*
         version: link:packages/seo
+      '@summit/shop':
+        specifier: workspace:*
+        version: link:packages/shop
       '@summit/tokens':
         specifier: workspace:*
         version: link:packages/tokens
@@ -74,6 +77,9 @@ importers:
       '@summit/seo':
         specifier: workspace:^
         version: link:../seo
+      '@summit/shop':
+        specifier: workspace:^
+        version: link:../shop
       '@summit/tokens':
         specifier: workspace:^
         version: link:../tokens
@@ -114,6 +120,22 @@ importers:
       '@summit/schemas':
         specifier: workspace:^
         version: link:../schemas
+
+  packages/shop:
+    dependencies:
+      react:
+        specifier: '>=18'
+        version: 19.3.0
+      zod:
+        specifier: ^4.1.5
+        version: 4.6.5
+    devDependencies:
+      '@summit/schemas':
+        specifier: workspace:^
+        version: link:../schemas
+      '@summit/tokens':
+        specifier: workspace:^
+        version: link:../tokens
 
   packages/tokens:
     dependencies:
