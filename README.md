@@ -67,6 +67,7 @@ node packages/checks/dist/cli.js audit ../umbo            # a repo root publishe
 - [Adding a stack](docs/ADDING_A_STACK.md)
 - [Adding a check](docs/ADDING_A_CHECK.md)
 - [Proposals: estimate, contract and proposal page](docs/PROPOSALS.md)
+- [Rollback and database restore on Cloudflare](docs/ROLLBACK.md)
 - [Motion rules](motion/AGENTS.md)
 
 ## Distribution: git tags
