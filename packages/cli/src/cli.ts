@@ -29,6 +29,7 @@ const USAGE = `usage: summit <command> [options]
   verify-split <repo-dir>
       Fail if a site repo holds private intake or non-public entity keys.
   check <audit|gate> <dir> [...]
+  check monitor <url>
       Run @summit/checks (see summit check --help).
   decide init <repo> --client <name> [--existing <site-dir>] [--needs auth,database,serverActions,legacyRedirects] [--out <file>]
       Draft site.config.json from site/entity.json (and an existing site's pages).
@@ -179,7 +180,7 @@ async function proposal(argv: string[]): Promise<number> {
 }
 
 async function run(): Promise<number> {
-  if (command === "check") return checks(rest);
+  if (command === "check") return await checks(rest);
   if (command === "proposal") {
     const code = await proposal(rest);
     if (code >= 0) return code;

@@ -1,3 +1,5 @@
+import { CRAWLERS } from "./crawlers.js";
+import { evaluateRobots, formatRule, parseRobots } from "./robots.js";
 import { resolvePath, resolveRef } from "./site.js";
 import type { Check, Finding, Page, Site } from "./types.js";
 
@@ -5,17 +7,8 @@ const indexable = (site: Site) => site.pages.filter((p) => !p.noindex && !p.is40
 const meta = (page: Page, selector: string) =>
   page.root.querySelector(selector)?.getAttribute("content")?.trim();
 
-function robotsBlocksAll(robots: string): boolean {
-  let appliesToAll = false;
-  for (const raw of robots.split(/\r?\n/)) {
-    const line = raw.replace(/#.*/, "").trim();
-    const [key = "", ...rest] = line.split(":");
-    const value = rest.join(":").trim();
-    if (/^user-agent$/i.test(key)) appliesToAll = value === "*";
-    else if (appliesToAll && /^disallow$/i.test(key) && value === "/") return true;
-  }
-  return false;
-}
+/** True when the "*" group of a robots.txt blocks the home page. */
+const robotsBlocksAll = (robots: string) => !evaluateRobots(parseRobots(robots), "*").allowed;
 
 export const document: Check = {
   id: "document",
@@ -196,14 +189,23 @@ export const indexing: Check = {
 
 export const robotsTxt: Check = {
   id: "robots-txt",
-  description: "robots.txt present, not blocking production, and pointing at the sitemap",
+  description: "robots.txt present, not blocking production or a named search crawler, and pointing at the sitemap",
   run(site, { mode }) {
     const robots = site.readText("robots.txt");
     if (mode === "preview") return [];
     if (robots === undefined) return [{ check: "robots-txt", severity: "warn", message: "no robots.txt" }];
     const out: Finding[] = [];
-    if (robotsBlocksAll(robots)) {
+    const parsed = parseRobots(robots);
+    if (!evaluateRobots(parsed, "*").allowed) {
       out.push({ check: "robots-txt", severity: "error", message: "robots.txt disallows / for all agents; this deindexes the site" });
+    }
+    // A crawler blocked through "*" is covered above; these are blocked by a group that names them.
+    const named = CRAWLERS.filter((c) => c.class === "search")
+      .map((crawler) => ({ crawler, verdict: evaluateRobots(parsed, crawler.token) }))
+      .filter((b) => !b.verdict.allowed && b.verdict.group === "named");
+    if (named.length) {
+      const list = named.map((b) => `${b.crawler.token} (${formatRule(b.verdict.rule!)})`).join(", ");
+      out.push({ check: "robots-txt", severity: "error", message: `robots.txt blocks the home page for a search or answer crawler: ${list}` });
     }
     if (!/^\s*sitemap\s*:/im.test(robots)) {
       out.push({ check: "robots-txt", severity: "warn", message: "robots.txt has no Sitemap line" });
