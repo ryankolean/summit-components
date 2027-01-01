@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@summit/shop example</title>
+<meta name="description" content="The Summit shop rendered with no build step: pasted HTML, with the cart added by the custom element.">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="../src/shop.css">
+<style>
+  body { margin: 0; background: var(--summit-color-bg); }
+  .note { max-width: 40rem; margin: 0; padding: 1rem clamp(1rem, 5vw, 4rem) 3rem; font: 0.875rem/1.5 var(--summit-font-body); color: var(--summit-color-muted); }
+</style>
+</head>
+<body>
+<main>
+<summit-shop><section class="summit-shop" aria-labelledby="shop-title" data-shop-id="shop" data-checkout-url="/api/checkout" data-currency="USD" data-locale="en-US"><h2 id="shop-title" class="summit-shop__title">Shop the counter</h2><p class="summit-shop__lede">A few things we make and use ourselves. Pay on a secure checkout page; shipping and tax are added there.</p><ul class="summit-shop__products"><li class="summit-shop__product" data-product-id="camp-mug" data-price-cents="1800" data-max-quantity="4"><h3 class="summit-shop__name">Enamel camp mug</h3><p class="summit-shop__price">$18.00</p><p class="summit-shop__description">Twelve ounces, speckled cream, fine over a fire.</p></li><li class="summit-shop__product" data-product-id="canvas-tote" data-price-cents="2400" data-max-quantity="10"><h3 class="summit-shop__name">Canvas tote</h3><p class="summit-shop__price">$24.00</p><p class="summit-shop__description">Heavy natural canvas with a flat bottom and long handles.</p></li><li class="summit-shop__product" data-product-id="pancake-mix" data-price-cents="950" data-max-quantity="10"><h3 class="summit-shop__name">Buttermilk pancake mix</h3><p class="summit-shop__price">$9.50</p><p class="summit-shop__description">One pound. Add an egg, milk and butter.</p></li><li class="summit-shop__product" data-product-id="sticker-pack" data-price-cents="600" data-max-quantity="2"><h3 class="summit-shop__name">Sticker pack</h3><p class="summit-shop__price">$6.00</p><p class="summit-shop__description">Five vinyl stickers, weatherproof.</p></li><li class="summit-shop__product" data-product-id="wool-beanie" data-price-cents="3200" data-max-quantity="0" data-sold-out="true"><h3 class="summit-shop__name">Wool beanie</h3><p class="summit-shop__price">$32.00</p><p class="summit-shop__description">Knit in small batches. The next batch is on the needles.</p><p class="summit-shop__sold-out">Sold out</p></li></ul><p class="summit-shop__contact"><a class="summit-shop__contact-link" href="mailto:hello@example.com">Email hello@example.com to order</a></p></section></summit-shop>
+<p class="note">The products above are <code>renderShop()</code> output pasted into the page, so they are in the HTML with no JavaScript, followed by a contact link. <code>&lt;summit-shop&gt;</code> adds the cart and hides that link. This page has no checkout server: a stand-in answers the request with an error, so Checkout shows the failure message and keeps the cart.</p>
+</main>
+<script>
+  // Stand-in for the checkout server, so this example makes no network call.
+  window.fetch = async () =>
+    new Response(JSON.stringify({ error: "The example has no checkout server" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
+</script>
+<script type="module" src="../dist/embed.js"></script>
+</body>
+</html>

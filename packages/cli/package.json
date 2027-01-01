@@ -24,6 +24,7 @@
     "@summit/hero": "workspace:^",
     "@summit/schemas": "workspace:^",
     "@summit/seo": "workspace:^",
+    "@summit/shop": "workspace:^",
     "@summit/tokens": "workspace:^",
     "esbuild": "^0.28.2",
     "node-html-parser": "^7.0.1",

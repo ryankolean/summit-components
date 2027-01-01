@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse } from "node-html-parser";
 import type { z } from "zod";
 import { HeroConfigSchema } from "@summit/hero/config";
+import { ShopConfigSchema } from "@summit/shop/config";
 import {
   EntitySchema,
   SiteConfigSchema,
@@ -32,6 +33,7 @@ export interface Needs {
  */
 export const COMPONENT_CONFIG_SCHEMAS: Record<string, z.ZodType> = {
   hero: HeroConfigSchema,
+  shop: ShopConfigSchema,
 };
 
 const SERVER_NEEDS: Array<[keyof Needs, string]> = [
