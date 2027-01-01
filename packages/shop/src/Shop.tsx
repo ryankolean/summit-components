@@ -4,6 +4,7 @@ import {
   DEFAULT_CURRENCY,
   DEFAULT_LOCALE,
   formatPrice,
+  headingLevelOf,
   quantityLimit,
   type ShopProps,
 } from "./types.js";
@@ -15,7 +16,8 @@ import {
  * enforces that.
  */
 export function Shop(props: ShopProps) {
-  const { id = "shop", headingLevel = 2, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE, title, lede } = props;
+  const { id = "shop", currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE, title, lede } = props;
+  const headingLevel = headingLevelOf(props.headingLevel);
   const Heading = `h${headingLevel}` as "h1" | "h2" | "h3";
   const ProductHeading = `h${headingLevel + 1}` as "h2" | "h3" | "h4";
 

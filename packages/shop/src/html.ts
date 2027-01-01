@@ -4,6 +4,7 @@ import {
   DEFAULT_CURRENCY,
   DEFAULT_LOCALE,
   formatPrice,
+  headingLevelOf,
   quantityLimit,
   type ShopProps,
 } from "./types.js";
@@ -28,7 +29,8 @@ const attr = (name: string, value: string | undefined) => (value === undefined ?
  * page still lists the products and shows the contact link.
  */
 export function renderShop(props: ShopProps): string {
-  const { id = "shop", headingLevel = 2, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE, title, lede } = props;
+  const { id = "shop", currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE, title, lede } = props;
+  const headingLevel = headingLevelOf(props.headingLevel);
   const tag = `h${headingLevel}`;
   const productTag = `h${headingLevel + 1}`;
   const hosts = props.checkoutHosts?.length ? props.checkoutHosts.join(" ") : undefined;

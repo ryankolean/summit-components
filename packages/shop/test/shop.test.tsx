@@ -114,6 +114,50 @@ describe("renderShop", () => {
     expect(html).toContain('data-checkout-url="/api/checkout?a=1&amp;b=2"');
   });
 
+  it.each([
+    ["a string carrying an attribute", "2 onload=alert(1)"],
+    ["a string carrying a tag", "2><script>alert(1)</script><h2"],
+    ["a numeric string", "3"],
+    ["a level past the allowed ones", 9],
+    ["zero", 0],
+    ["a fraction", 2.5],
+    ["null", null],
+    ["an object", { toString: () => "1 onload=alert(1)" }],
+  ])("falls back to the default heading level for %s, in both renderings", (_name, level) => {
+    const props = { ...cases.minimal!, headingLevel: level as never };
+    const html = renderShop(props);
+    expect(html).toBe(renderShop(cases.minimal!));
+    expect(renderToStaticMarkup(<Shop {...props} />)).toBe(html);
+    expect(html).toContain('<h2 id="shop-title" class="summit-shop__title">Shop</h2>');
+    expect(html).toContain('<h3 class="summit-shop__name">Camp mug</h3>');
+    expect(html.match(/<\/?h[^ >]*/g)).toEqual(["<h2", "</h2", "<h3", "</h3"]);
+    expect(html).not.toMatch(/onload|alert|<script/);
+  });
+
+  it("never puts a product heading below h4", () => {
+    const html = renderShop({ ...cases.minimal!, headingLevel: 3 });
+    expect(html.match(/<\/?h[^ >]*/g)).toEqual(["<h3", "</h3", "<h4", "</h4"]);
+  });
+
+  it("escapes config values written into attributes, in both renderings", () => {
+    const hostile = `x" onmouseover="alert(1)`;
+    const props: ShopProps = {
+      ...cases.minimal!,
+      id: hostile,
+      currency: "USD",
+      locale: "en-US",
+      checkoutHosts: [`pay.example.com" data-x="1`],
+      products: [{ id: hostile, name: "Mug", priceCents: 500, description: "d", maxQuantity: `3" data-y="1` as never }],
+    };
+    const html = renderShop(props);
+    expect(renderToStaticMarkup(<Shop {...props} />)).toBe(html);
+    // A quote that closed an attribute early would leave one of these as a real attribute.
+    expect(html).not.toMatch(/" (?:onmouseover|data-x|data-y)=/);
+    expect(html).toContain('data-max-quantity="3&quot; data-y=&quot;1"');
+    expect(html).toContain('data-shop-id="x&quot; onmouseover=&quot;alert(1)"');
+    expect(html).toContain('data-product-id="x&quot; onmouseover=&quot;alert(1)"');
+  });
+
   it("marks sold-out products and carries each product's limit for the cart", () => {
     const html = renderShop(cases.full!);
     expect(html).toContain('data-product-id="mug" data-price-cents="1800" data-max-quantity="4">');

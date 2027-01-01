@@ -95,6 +95,32 @@ describe("the custom element adds the cart buttons on top and leaves that markup
     expect(el.querySelectorAll('button[data-action="add"]')).toHaveLength(2);
   });
 
+  it("renders unchecked data-config safely: a hostile heading level falls back and text stays text", () => {
+    const el = document.createElement("summit-shop");
+    el.setAttribute(
+      "data-config",
+      JSON.stringify({ ...props, headingLevel: "2 onload=alert(1)", title: "<img src=x onerror=alert(1)>" }),
+    );
+    document.body.append(el);
+    const title = el.querySelector(".summit-shop__title")!;
+    expect(title.tagName).toBe("H2");
+    expect(title.attributes).toHaveLength(2);
+    expect(title.textContent).toBe("<img src=x onerror=alert(1)>");
+    expect(el.querySelector("img, script, [onload], [onerror]")).toBeNull();
+    expect([...el.querySelectorAll(".summit-shop__name")].every((n) => n.tagName === "H3")).toBe(true);
+  });
+
+  it("refuses data-config whose contact link or checkout address is a script URL", () => {
+    for (const change of [{ contact: { label: "x", href: "javascript:alert(1)" } }, { checkoutUrl: "javascript:alert(1)" }]) {
+      const holder = document.createElement("div");
+      holder.innerHTML = `<summit-shop></summit-shop>`;
+      const el = holder.firstElementChild!;
+      el.setAttribute("data-config", JSON.stringify({ ...props, ...change }));
+      expect(() => (el as SummitShop).connectedCallback()).toThrow(/unsafe/);
+      expect(el.querySelector("a, .summit-shop")).toBeNull();
+    }
+  });
+
   it("does not add a second cart when it is connected again", () => {
     const { el } = mount();
     el.remove();

@@ -40,6 +40,17 @@ export interface ShopProps {
   contact: ShopContact;
 }
 
+export const DEFAULT_HEADING_LEVEL = 2;
+
+/**
+ * The heading level as one of the allowed numbers. The level becomes part of a
+ * tag name, which cannot be escaped, and <summit-shop> can render from config
+ * that no schema has checked, so anything else falls back to the default.
+ */
+export function headingLevelOf(value: unknown): 1 | 2 | 3 {
+  return value === 1 || value === 2 || value === 3 ? value : DEFAULT_HEADING_LEVEL;
+}
+
 export const DEFAULT_MAX_QUANTITY = 10;
 export const DEFAULT_CURRENCY = "USD";
 export const DEFAULT_LOCALE = "en-US";
