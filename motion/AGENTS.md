@@ -25,6 +25,17 @@ Use the tokens in `shared/motion.css` (copy them into the project's CSS):
 - Ease-out for entrances, ease-in for exits (and make exits shorter), ease-in-out for moves across the screen.
 - Overshoot (`back`) only on small playful elements, never on large layout.
 
+## Control options
+
+Named controls to copy whole. Each is one `<section data-option="NAME">` in its file (except `magnetic-button`, which predates the naming), with CSS and script blocks labeled by the same name.
+
+- `tab-pill` (`examples/09-practical-controls.html`): use it for switching between two to five short, equal views or ranges. Do not use it for site navigation, long labels or more than five choices.
+- `corner-menu` (`examples/09-practical-controls.html`): use it for secondary actions on a card or row. Do not use it for the main action or for site navigation.
+- `search-expand` (`examples/09-practical-controls.html`): use it for search in a tight header or toolbar. Do not use it unless the site has a real search.
+- `button-progress` (`examples/09-practical-controls.html`): use it for an upload, export or long submit that reports measured progress. Do not use it when there is no real progress to report.
+- `skeleton-handoff` (`examples/09-practical-controls.html`): use it for content fetched after the page loads that can take longer than 300ms. Do not use it on content already in the built page, ever.
+- `magnetic-button` (`examples/06-micro-interactions.html`): use it for the one main button on a page, mouse only. Do not use it for touch or keyboard feedback, or on more than one button per page.
+
 ## Non-negotiables
 
 1. **Reduced motion.** Wrap JS motion in `gsap.matchMedia('(prefers-reduced-motion: no-preference)')` or a `matchMedia` check. Keep the global reduced-motion CSS block. The page must be complete and readable with no motion.
