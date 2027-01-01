@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 Practical controls</title>
+<link rel="stylesheet" href="../shared/motion.css">
+<style>
+  /* Demo chrome (not part of any option) */
+  .demos {
+    display: grid;
+    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    padding-bottom: 40px;
+  }
+  .demo {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 260px;
+    min-width: 0;
+  }
+  .demo h3 { font-size: 1.1rem; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .demo > p { color: var(--muted); font-size: 14px; margin: 0; }
+  .stage { flex: 1; display: grid; align-content: center; justify-items: center; gap: 14px; min-width: 0; }
+  .demo .btn { min-height: 44px; }
+
+  /* Shared by every option: visually hidden text for labels and live regions */
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ---- tab-pill ---- */
+  .tp {
+    --tp-i: 0;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    max-width: 340px;
+    min-width: 0;
+    margin: 0;
+    padding: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  /* The checked radio sets the pill's column. No script needed. */
+  .tp:has(label:nth-of-type(2) > input:checked) { --tp-i: 1; }
+  .tp:has(label:nth-of-type(3) > input:checked) { --tp-i: 2; }
+  .tp:has(label:nth-of-type(4) > input:checked) { --tp-i: 3; }
+  .tp-pill {
+    position: absolute;
+    inset-block: 4px;
+    inset-inline-start: 4px;
+    width: calc((100% - 8px) / 4);
+    transform: translateX(calc(var(--tp-i) * 100%));
+    transition: transform var(--dur-base) var(--ease-back);
+  }
+  .tp-pill i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 1px 1px rgba(0, 0, 0, .08);
+  }
+  .tp label {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color var(--dur-base) var(--ease-out);
+  }
+  .tp label:has(input:checked) { color: var(--fg); }
+  /* The radio fills its label, so it is the 44px target and carries the focus ring. */
+  .tp input {
+    appearance: none;
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .tp input:focus-visible { outline-offset: 1px; }
+
+  /* ---- corner-menu ---- */
+  .cm-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+    max-width: 340px;
+    padding: 14px 10px 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .cm-card strong { display: block; }
+  .cm-card span { color: var(--muted); font-size: 13px; }
+  .cm { position: relative; flex: none; }
+  .cm-btn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .cm-btn:hover, .cm-btn[aria-expanded="true"] { background: var(--bg); }
+  .cm-btn svg { fill: currentColor; }
+  .cm-menu {
+    --cm-danger: #c62828;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 5;
+    display: grid;
+    width: 184px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .35);
+    transform-origin: top right;
+  }
+  .cm-menu[hidden] { display: none; }
+  .cm-menu button {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg);
+    font: 500 15px/1 var(--font-body);
+    text-align: start;
+    cursor: pointer;
+  }
+  .cm-menu button:hover { background: var(--bg); }
+  .cm-menu button:focus-visible { outline-offset: -2px; }
+  .cm-menu .cm-danger { color: var(--cm-danger); }
+  @media (prefers-color-scheme: dark) { .cm-menu { --cm-danger: #ff7b72; } }
+
+  /* ---- search-expand ----
+     .sx reserves the open size. .sx-clip is a clipping window that slides;
+     .sx-inner slides the opposite way by the same amount, so the field stays
+     put while the window uncovers it. 44px is the button, 32px is spare fill
+     for the overshoot, 76px is both. */
+  .sx {
+    position: relative;
+    width: 220px;
+    max-width: 100%;
+    height: 44px;
+  }
+  @media (max-width: 479px) { .sx { width: 100%; } }
+  .sx-clip {
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -32px 0;
+    overflow: hidden;
+    overflow: clip;
+    border-radius: 22px;
+    pointer-events: none;
+    transform: translateX(calc(76px - 100%));
+    transition: transform var(--dur-base) var(--ease-back);
+  }
+  .sx-inner {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 32px;
+    display: flex;
+    width: 100%;
+    padding-inline-end: 32px;
+    border-radius: 22px;
+    background: var(--bg);
+    pointer-events: auto;
+    transform: translateX(calc(100% - 76px));
+    transition: transform var(--dur-base) var(--ease-back);
+  }
+  .sx.is-open .sx-clip, .sx.is-open .sx-inner { transform: none; }
+  .sx-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .sx-btn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .sx-field { flex: 1; min-width: 0; display: flex; }
+  .sx-field input {
+    appearance: none;
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0 12px 0 2px;
+    border: 0;
+    border-radius: 0 22px 22px 0;
+    background: transparent;
+    color: var(--fg);
+    font: 16px/1 var(--font-body);
+  }
+  .sx-field input::placeholder { color: var(--muted); }
+  /* Rings sit inside the clip window so it cannot cut them off. */
+  .sx-btn:focus-visible { outline-offset: -3px; }
+  .sx-field input:focus-visible { outline-offset: -3px; }
+
+  /* ---- button-progress ----
+     .bp-stage has the bar's full size from the start. The pill face squashes
+     flat and fades while the bar fades in underneath. */
+  .bp {
+    --bp-p: 0;
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .bp-stage {
+    position: relative;
+    width: 240px;
+    max-width: 100%;
+    height: 44px;
+  }
+  .bp-btn {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .bp-btn[aria-disabled="true"] { cursor: progress; }
+  .bp-face {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--fg);
+    color: var(--bg);
+    font: 600 15px/1 var(--font-body);
+    transition: transform var(--dur-base) var(--ease-in-out), opacity var(--dur-base) var(--ease-in-out);
+  }
+  .bp[data-state="busy"] .bp-face { transform: scaleY(.14); opacity: 0; }
+  .bp-bar {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 19px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--line);
+    opacity: 0;
+    transition: opacity var(--dur-base) var(--ease-out);
+  }
+  .bp-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--fg);
+    transform-origin: 0 50%;
+    transform: scaleX(var(--bp-p));
+    transition: transform var(--dur-quick) var(--ease-out);
+  }
+  /* A full-size strip shifted so its right edge follows the fill. */
+  .bp-pct {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 28px;
+    color: var(--muted);
+    font: 500 12px/1.3 var(--font-mono);
+    text-align: end;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(calc((max(var(--bp-p), .14) - 1) * 100%));
+    transition: transform var(--dur-quick) var(--ease-out), opacity var(--dur-base) var(--ease-out);
+  }
+  .bp[data-state="busy"] .bp-bar, .bp[data-state="busy"] .bp-pct { opacity: 1; }
+  .bp-msg { min-height: 1.5em; margin: 0; color: var(--muted); font-size: 14px; text-align: center; }
+
+  /* ---- skeleton-handoff ----
+     Every slot has a fixed box holding two stacked layers: the placeholder
+     and the real content. Only opacity changes, so nothing resizes. */
+  .sk {
+    display: grid;
+    gap: 12px;
+    width: 100%;
+    max-width: 340px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .sk-slot { position: relative; }
+  .sk-ph, .sk-real { position: absolute; inset: 0; margin: 0; }
+  .sk-pic { aspect-ratio: 16 / 9; }
+  .sk-pic .sk-ph, .sk-pic .sk-real { border-radius: 8px; overflow: hidden; }
+  .sk-pic svg { display: block; width: 100%; height: 100%; }
+  .sk-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; }
+  .sk-avatar { width: 40px; height: 40px; }
+  .sk-avatar .sk-ph { border-radius: 50%; }
+  .sk-avatar .sk-real span {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font: 600 14px/1 var(--font-body);
+  }
+  .sk-title { height: 2.6em; font-size: 1rem; line-height: 1.3; }
+  .sk-text { height: 3em; font-size: 14px; line-height: 1.5; }
+  .sk-title h4, .sk-text p {
+    margin: 0;
+    font: inherit;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .sk-title h4 { font-weight: 600; }
+  .sk-text p { color: var(--muted); }
+  .sk-lines { display: grid; align-content: space-evenly; }
+  .sk-lines i:last-child { width: 62%; }
+  .sk-block, .sk-lines i {
+    display: block;
+    overflow: hidden;
+    background: var(--line);
+  }
+  .sk-lines i { position: relative; height: .7em; border-radius: 6px; }
+  .sk-block::after, .sk-lines i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--surface), transparent);
+    opacity: .7;
+    transform: translateX(-100%);
+  }
+  /* The sweep runs only while placeholders show, and never under reduced motion. */
+  .sk[data-state="loading"] .sk-block::after, .sk[data-state="loading"] .sk-lines i::after {
+    animation: sk-sweep calc(var(--dur-slow) * 2) linear infinite;
+  }
+  @keyframes sk-sweep { to { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .sk[data-state="loading"] .sk-block::after, .sk[data-state="loading"] .sk-lines i::after { animation: none; }
+  }
+  .sk-ph { opacity: 0; transition: opacity var(--dur-base) var(--ease-out); }
+  .sk[data-state="loading"] .sk-ph { opacity: 1; }
+  .sk-real { opacity: 0; }
+  .sk[data-state="ready"] .sk-real { opacity: 1; transition: opacity var(--dur-base) var(--ease-out); }
+  /* Text follows the picture and title by 80ms. */
+  .sk[data-state="ready"] .sk-late .sk-ph, .sk[data-state="ready"] .sk-late .sk-real { transition-delay: 80ms; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar"><a href="../index.html">&larr; Motion Library</a><span class="tag">CSS + a little JS</span></header>
+  <section class="intro">
+    <h1>Practical controls</h1>
+    <p>Five control transitions, each named so it can be lifted into a site on its own. No library: shared tokens, transform and opacity, and one inline script.</p>
+  </section>
+  <div class="demos">
+
+    <!-- tab-pill: copy this section, the "tab-pill" CSS block and the "tab-pill" script block
+         (plus .vh and the shared script helpers). Works with no script; the script only adds the stretch. -->
+    <section class="demo" data-option="tab-pill">
+      <h3>tab-pill <span class="tag">press</span></h3>
+      <div class="stage">
+        <fieldset class="tp">
+          <legend class="vh">Range</legend>
+          <span class="tp-pill" aria-hidden="true"><i></i></span>
+          <label><input type="radio" name="tp-range" value="day" checked>Day</label>
+          <label><input type="radio" name="tp-range" value="week">Week</label>
+          <label><input type="radio" name="tp-range" value="month">Month</label>
+          <label><input type="radio" name="tp-range" value="year">Year</label>
+        </fieldset>
+      </div>
+      <p>Real radio inputs, so arrow keys move the choice. The pill slides with the back easing and stretches to 1.12 halfway.</p>
+    </section>
+
+    <!-- corner-menu: copy this section, the "corner-menu" CSS block and the "corner-menu" script block
+         (plus the shared script helpers). Keep .cm as the positioned wrapper around the button and the menu. -->
+    <section class="demo" data-option="corner-menu">
+      <h3>corner-menu <span class="tag">press</span></h3>
+      <div class="stage">
+        <div class="cm-card">
+          <div><strong>Spring price list</strong><span>Edited 2 days ago</span></div>
+          <div class="cm">
+            <button class="cm-btn" type="button" aria-label="More actions" aria-expanded="false" aria-controls="cm-menu">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+            </button>
+            <div class="cm-menu" id="cm-menu" hidden>
+              <button type="button">Rename</button>
+              <button type="button">Duplicate</button>
+              <button type="button">Share link</button>
+              <button type="button">Move to</button>
+              <button type="button" class="cm-danger">Delete</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>Grows out of the button's corner, closes faster than it opens. Escape or a press outside closes it.</p>
+    </section>
+
+    <!-- search-expand: copy this section, the "search-expand" CSS block and the "search-expand" script block
+         (plus .vh). Keep both wrappers, .sx-clip and .sx-inner: they slide in opposite directions. -->
+    <section class="demo" data-option="search-expand">
+      <h3>search-expand <span class="tag">press</span></h3>
+      <div class="stage">
+        <div class="sx" role="search">
+          <div class="sx-clip">
+            <div class="sx-inner">
+              <button class="sx-btn" type="button" aria-label="Search" aria-expanded="false" aria-controls="sx-field">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+              </button>
+              <div class="sx-field" id="sx-field" inert>
+                <label class="vh" for="sx-input">Search products</label>
+                <input type="search" id="sx-input" placeholder="Search products" autocomplete="off">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>The full field is reserved from the start; a clipped window slides open over it. Escape closes it and returns focus.</p>
+    </section>
+
+    <!-- button-progress: copy this section, the "button-progress" CSS block and the "button-progress" script block
+         (plus .vh). Connect setProgress(0 to 100) and setFailed(message) to the real upload; drop the demo driver
+         and the "Show a failure" button. -->
+    <section class="demo" data-option="button-progress">
+      <h3>button-progress <span class="tag">press</span></h3>
+      <div class="stage">
+        <div class="bp" data-state="idle">
+          <div class="bp-stage">
+            <div class="bp-bar" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="bp-fill"></span></div>
+            <span class="bp-pct" aria-hidden="true">0%</span>
+            <button class="bp-btn" type="button"><span class="bp-face">Upload</span></button>
+          </div>
+          <p class="bp-msg"></p>
+          <p class="vh" aria-live="polite"></p>
+        </div>
+        <button class="btn ghost" type="button" id="bp-fail">Show a failure</button>
+      </div>
+      <p>The pill flattens into a bar that fills as progress arrives, then returns as Done. A failure returns it as Try again.</p>
+    </section>
+
+    <!-- skeleton-handoff: copy this section, the "skeleton-handoff" CSS block and the "skeleton-handoff" script block.
+         Replace the template and the demo request with the real content and the real fetch. -->
+    <section class="demo" data-option="skeleton-handoff">
+      <h3>skeleton-handoff <span class="tag">load</span></h3>
+      <div class="stage">
+        <article class="sk" aria-busy="true" data-state="waiting">
+          <div class="sk-slot sk-pic">
+            <i class="sk-ph sk-block" aria-hidden="true"></i>
+            <div class="sk-real" data-slot="pic"></div>
+          </div>
+          <div class="sk-head">
+            <div class="sk-slot sk-avatar">
+              <i class="sk-ph sk-block" aria-hidden="true"></i>
+              <div class="sk-real" data-slot="avatar"></div>
+            </div>
+            <div class="sk-slot sk-title">
+              <span class="sk-ph sk-lines" aria-hidden="true"><i></i><i></i></span>
+              <div class="sk-real" data-slot="title"></div>
+            </div>
+          </div>
+          <div class="sk-slot sk-text sk-late">
+            <span class="sk-ph sk-lines" aria-hidden="true"><i></i><i></i></span>
+            <div class="sk-real" data-slot="text"></div>
+          </div>
+        </article>
+        <template id="sk-content">
+          <svg data-slot="pic" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Hills under a low sun">
+            <rect width="320" height="180" fill="#dfe6ff"/>
+            <circle cx="236" cy="62" r="26" fill="#ff6a3d"/>
+            <path d="M0 140 L70 84 L120 122 L190 58 L262 128 L320 96 V180 H0 Z" fill="#2f4bff"/>
+            <path d="M0 162 L90 124 L170 156 L250 130 L320 150 V180 H0 Z" fill="#16161a"/>
+          </svg>
+          <span data-slot="avatar" aria-hidden="true">AM</span>
+          <h4 data-slot="title">Field notes: a slower morning route along the river</h4>
+          <p data-slot="text">Sample copy standing in for content that arrives after the page loads. The placeholders hold these exact boxes until it does.</p>
+        </template>
+        <button class="btn ghost" type="button" id="sk-again">Load again</button>
+      </div>
+      <p>Placeholders show only if the wait passes 300ms. Content fades in inside the same boxes, text 80ms after the picture and title.</p>
+    </section>
+
+  </div>
+  <div class="how"><strong>Rule of thumb:</strong> reserve the final size first, then move with <code>transform</code> and fade with <code>opacity</code>. CSS handles reduced motion through the shared block; anything run with <code>element.animate()</code> must check <code>matchMedia</code> itself and jump to the end state.</div>
+</div>
+<script>
+  // Shared helpers: reduced-motion check and token readers for scripted motion.
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const ms = (name) => parseFloat(token(name));
+
+  // ---- tab-pill ----
+  // The slide is CSS. This adds the stretch to 1.12 at the halfway point.
+  {
+    const group = document.querySelector('[data-option="tab-pill"] .tp');
+    const face = group.querySelector('.tp-pill i');
+    group.addEventListener('change', () => {
+      if (reduceMotion.matches) return;
+      face.animate(
+        [{ transform: 'scaleX(1)' }, { transform: 'scaleX(1.12)' }, { transform: 'scaleX(1)' }],
+        { duration: ms('--dur-base'), easing: token('--ease-in-out') }
+      );
+    });
+  }
+
+  // ---- corner-menu ----
+  {
+    const wrap = document.querySelector('[data-option="corner-menu"] .cm');
+    const btn = wrap.querySelector('.cm-btn');
+    const menu = wrap.querySelector('.cm-menu');
+    const shut = { opacity: 0, transform: 'scale(.85)' };
+    const shown = { opacity: 1, transform: 'scale(1)' };
+    let closing = null;
+    const isOpen = () => btn.getAttribute('aria-expanded') === 'true';
+
+    function open() {
+      if (closing) { closing.cancel(); closing = null; }
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      if (reduceMotion.matches) return;
+      menu.animate([shut, shown], { duration: ms('--dur-quick'), easing: token('--ease-back') });
+    }
+    function close(returnFocus) {
+      if (!isOpen()) return;
+      btn.setAttribute('aria-expanded', 'false');
+      if (returnFocus) btn.focus();
+      if (reduceMotion.matches) { menu.hidden = true; return; }
+      const anim = menu.animate([shown, shut], { duration: ms('--dur-instant'), easing: token('--ease-in') });
+      closing = anim;
+      anim.onfinish = () => {
+        if (closing !== anim) return;
+        closing = null;
+        menu.hidden = true;
+      };
+    }
+
+    btn.addEventListener('click', () => (isOpen() ? close(false) : open()));
+    menu.addEventListener('click', (e) => { if (e.target.closest('button')) close(true); });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isOpen()) { e.stopPropagation(); close(true); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!wrap.contains(e.target)) close(false); });
+  }
+
+  // ---- search-expand ----
+  // The motion is CSS on .is-open. The script keeps state, focus and Escape.
+  {
+    const box = document.querySelector('[data-option="search-expand"] .sx');
+    const btn = box.querySelector('.sx-btn');
+    const field = box.querySelector('.sx-field');
+    const input = field.querySelector('input');
+
+    function setOpen(open) {
+      box.classList.toggle('is-open', open);
+      btn.setAttribute('aria-expanded', String(open));
+      field.inert = !open;
+      if (open) input.focus({ preventScroll: true });
+    }
+    btn.addEventListener('click', () => setOpen(!box.classList.contains('is-open')));
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !box.classList.contains('is-open')) return;
+      setOpen(false);
+      btn.focus();
+    });
+  }
+
+  // ---- button-progress ----
+  {
+    const root = document.querySelector('[data-option="button-progress"] .bp');
+    const btn = root.querySelector('.bp-btn');
+    const face = root.querySelector('.bp-face');
+    const bar = root.querySelector('.bp-bar');
+    const pct = root.querySelector('.bp-pct');
+    const msg = root.querySelector('.bp-msg');
+    const live = root.querySelector('[aria-live]');
+    let saidHalf = false;
+
+    const say = (text) => { live.textContent = text; };
+    function settle(state, label) {
+      root.dataset.state = state;
+      face.textContent = label;
+      btn.removeAttribute('aria-disabled');
+    }
+
+    function start() {
+      root.dataset.state = 'busy';
+      btn.setAttribute('aria-disabled', 'true');
+      msg.textContent = '';
+      saidHalf = false;
+      setProgress(0);
+      say('Upload started');
+    }
+    // The one function a site calls as real progress arrives, 0 to 100.
+    function setProgress(value) {
+      const v = Math.max(0, Math.min(100, Math.round(value)));
+      root.style.setProperty('--bp-p', v / 100);
+      bar.setAttribute('aria-valuenow', v);
+      pct.textContent = v + '%';
+      if (v >= 50 && v < 100 && !saidHalf) { saidHalf = true; say('Upload 50 percent'); }
+      if (v === 100) { settle('done', 'Done'); say('Upload complete'); }
+    }
+    function setFailed(message) {
+      settle('error', 'Try again');
+      msg.textContent = message;
+      say('Upload failed. ' + message);
+    }
+
+    // Demo driver: stands in for a real upload. Replace with real progress events.
+    let timer = 0;
+    function demoUpload(failAt) {
+      if (root.dataset.state === 'busy') return;
+      start();
+      let v = 0;
+      setTimeout(() => {
+        timer = setInterval(() => {
+          v = Math.min(100, v + 5 + Math.random() * 9);
+          if (failAt && v >= failAt) {
+            clearInterval(timer);
+            setFailed('Connection lost. Nothing was uploaded.');
+            return;
+          }
+          setProgress(v);
+          if (v >= 100) clearInterval(timer);
+        }, 160);
+      }, ms('--dur-base'));
+    }
+    btn.addEventListener('click', () => demoUpload(0));
+    document.getElementById('bp-fail').addEventListener('click', () => demoUpload(60));
+  }
+
+  // ---- skeleton-handoff ----
+  {
+    const card = document.querySelector('[data-option="skeleton-handoff"] .sk');
+    const content = document.getElementById('sk-content');
+    const slots = card.querySelectorAll('.sk-real');
+    const SHOW_PLACEHOLDERS_AFTER = 300;
+    let run = 0;
+
+    // Demo request: stands in for a real fetch.
+    const demoRequest = () => new Promise((resolve) => setTimeout(() => resolve(content.content), 1500));
+
+    async function load() {
+      const mine = ++run;
+      card.dataset.state = 'waiting';
+      card.setAttribute('aria-busy', 'true');
+      slots.forEach((slot) => slot.replaceChildren());
+      const wait = setTimeout(() => {
+        if (mine === run) card.dataset.state = 'loading';
+      }, SHOW_PLACEHOLDERS_AFTER);
+
+      const data = await demoRequest();
+      clearTimeout(wait);
+      if (mine !== run) return;
+      slots.forEach((slot) => {
+        slot.replaceChildren(data.querySelector('[data-slot="' + slot.dataset.slot + '"]').cloneNode(true));
+      });
+      card.dataset.state = 'ready';
+      card.setAttribute('aria-busy', 'false');
+    }
+
+    document.getElementById('sk-again').addEventListener('click', load);
+    load();
+  }
+</script>
+</body>
+</html>
