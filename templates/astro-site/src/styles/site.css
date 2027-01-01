@@ -11,6 +11,7 @@ body {
   color: var(--summit-color-fg, #111111);
   font-family: var(--summit-font-body, system-ui, sans-serif);
   line-height: 1.55;
+  overflow-wrap: break-word;
 }
 
 a {
@@ -19,7 +20,11 @@ a {
 }
 
 a:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid var(--summit-color-accent, #0066cc);
   outline-offset: 3px;
 }
