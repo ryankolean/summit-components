@@ -24,7 +24,8 @@ export default defineConfig({
         bindings: {
           ...placeholders,
           OPEN_SIGNUP: "false",
-          ALLOWED_EMAILS: "ada@example.com, grace@example.com",
+          LOG_SIGN_IN_LINKS: "true",
+          ALLOWED_EMAILS: "ada@example.com, grace@example.com, hedy@example.com",
           TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, "migrations")),
         },
       },

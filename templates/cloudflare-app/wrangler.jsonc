@@ -32,7 +32,10 @@
     // Comma-separated addresses that may create an account while OPEN_SIGNUP is off.
     "ALLOWED_EMAILS": "",
     // Sender for sign-in links, used only when the EMAIL binding below is on.
-    "EMAIL_FROM": "login@example.com"
+    "EMAIL_FROM": "login@example.com",
+    // Local development only: "true" in .dev.vars writes sign-in links to the
+    // log. Leave it "false" here. A logged link lets its reader sign in.
+    "LOG_SIGN_IN_LINKS": "false"
   }
   // Uncomment once a sending domain is set up in Cloudflare Email Service.
   // Without this binding the sign-in link is written to the log instead.

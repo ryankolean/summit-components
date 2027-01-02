@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
 import { magicLink } from "better-auth/plugins";
 import { sendSignInLink } from "./email";
@@ -19,6 +20,12 @@ async function hasAccount(db: D1Database, email: string): Promise<boolean> {
   return row !== null;
 }
 
+/** No mail to an address that could not finish signing in. */
+async function deliverSignInLink(env: Env, email: string, url: string): Promise<void> {
+  if (!maySignUp(env, email) && !(await hasAccount(env.DB, email))) return;
+  await sendSignInLink(env, { to: email, url });
+}
+
 export function createAuth(env: Env) {
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
@@ -29,6 +36,8 @@ export function createAuth(env: Env) {
       google: {
         clientId: env.GOOGLE_CLIENT_ID,
         clientSecret: env.GOOGLE_CLIENT_SECRET,
+        // No session for an address Google has not verified.
+        requireEmailVerification: true,
       },
     },
     plugins: [
@@ -36,18 +45,28 @@ export function createAuth(env: Env) {
         expiresIn: 60 * 5,
         // Only a hash of the token is stored, so a database leak leaks no links.
         storeToken: "hashed",
-        sendMagicLink: async ({ email, url }) => {
-          // No mail to an address that could not finish signing in. The
-          // response is the same either way, so it does not reveal who has an account.
-          if (!maySignUp(env, email) && !(await hasAccount(env.DB, email))) return;
-          await sendSignInLink(env, { to: email, url });
+        sendMagicLink: ({ email, url }) => {
+          // Runs after the response is sent, so the reply and its timing are
+          // the same whether or not the address has an account or the send
+          // works. A failure is logged without the address or the link.
+          waitUntil(
+            deliverSignInLink(env, email, url).catch((error: unknown) => {
+              const code = (error as { code?: unknown } | null)?.code;
+              console.error(`[sign-in link] send failed${typeof code === "string" ? `: ${code}` : ""}`);
+            }),
+          );
         },
       }),
     ],
     user: {
       // One gate for both sign-in methods, run before an account is created.
       validateUserInfo: ({ user, source }) => {
-        if (source.action === "create-user" && !maySignUp(env, user.email ?? "")) {
+        if (source.action !== "create-user") return;
+        // An address nobody has proved they own cannot claim a place on the list.
+        if (user.emailVerified !== true) {
+          return { error: "email_not_verified", errorDescription: "This address has not been verified." };
+        }
+        if (!maySignUp(env, user.email ?? "")) {
           return { error: "signup_closed", errorDescription: "Sign-up is closed for this address." };
         }
       },

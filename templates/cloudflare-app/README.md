@@ -20,7 +20,7 @@ list of notes, one list per user.
 |---|---|
 | `src/worker/index.ts` | Routes `/api/auth/*` to Better Auth and requires a session for every other `/api/*` path |
 | `src/worker/auth.ts` | Better Auth setup: Google, emailed link, the sign-up rule |
-| `src/worker/email.ts` | The one function that sends mail. With no mail binding it writes the link to the log |
+| `src/worker/email.ts` | The one function that sends mail. Locally, with `LOG_SIGN_IN_LINKS=true`, it writes the link to the terminal instead |
 | `src/worker/notes.ts` | Sample data. Every query is scoped to the signed-in user |
 | `src/client/` | The React app: sign-in screen and the notes list |
 | `migrations/` | `0001_auth.sql` (Better Auth tables) and `0002_notes.sql` (sample table) |
@@ -36,7 +36,8 @@ All of this runs on your machine. Nothing is deployed and no account is needed.
    `package.json` and `wrangler.jsonc` (`name` and `database_name`).
 2. Install: `pnpm install`
 3. Create the local settings file: `cp .dev.vars.example .dev.vars`. Put your
-   own address in `ALLOWED_EMAILS`. `.dev.vars` is ignored by git.
+   own address in `ALLOWED_EMAILS`. `.dev.vars` is ignored by git. The example
+   turns on `LOG_SIGN_IN_LINKS`, which is what makes step 6 work.
 4. Create the local database: `pnpm db:migrate:local`
 5. Start it: `pnpm dev`, then open `http://localhost:5173`.
 6. Sign in with the emailed link: enter your address, then open the link that
@@ -54,6 +55,23 @@ Sign-up is closed by default. `OPEN_SIGNUP` is `"false"`, and only addresses in
 method. Anyone else gets no link and no account. Someone who already has an
 account can keep signing in after leaving the list; delete their row in `user`
 to remove them.
+
+An address also has to be proved before it gets an account: by opening the
+emailed link, or by Google reporting it as verified. A Google account with an
+unverified address is turned away even when the address is on the list.
+
+Asking for a link always gets the same reply in the same time, whether or not
+the address has an account and whether or not the mail could be sent. The send
+happens after the reply, and a failure is logged without the address or link.
+
+### Sign-in links in the log
+
+`LOG_SIGN_IN_LINKS` is a local development setting. When it is `"true"` and
+there is no mail binding, the sign-in link and address are written to the log
+so you can sign in without sending mail. Anyone who can read that log can sign
+in as that user, so it is `"false"` in `wrangler.jsonc` and must stay off on a
+deployed Worker. With it off and no mail binding, no link is sent or logged;
+the log only says that nothing was sent.
 
 Set `OPEN_SIGNUP` to `"true"` to let anyone sign up. On the free plan that only
 makes sense with Google sign-in, because emailed links cannot reach strangers
@@ -84,8 +102,10 @@ script in this starter does them.
    missing. Set `ALLOWED_EMAILS` under `vars` in `wrangler.jsonc`.
 4. **Emailed links (optional).** Set up a sending domain in Cloudflare Email
    Service, verify each recipient address on the free plan, set `EMAIL_FROM`,
-   and uncomment the `send_email` binding in `wrangler.jsonc`. Until then the
-   link is only written to the Worker log.
+   and uncomment the `send_email` binding in `wrangler.jsonc`. Until then
+   emailed links do nothing on the deployed Worker (the log says nothing was
+   sent), and Google is the only way in. Do not turn on `LOG_SIGN_IN_LINKS`
+   there.
 5. **Deploy.** `pnpm build && pnpm exec wrangler deploy`.
 6. **Measure compute on the deployed Worker.** See "Not proven yet".
 
@@ -135,9 +155,10 @@ options are to trim that path or move the project to the paid Workers plan.
 
 Also not proven here:
 
-- **A complete Google sign-in.** The test checks that the Google route
-  redirects to Google with the placeholder client id and the right callback
-  address. Finishing the round trip needs real keys.
+- **A Google sign-in against the real Google.** The tests check the redirect
+  to Google with the placeholder client id and callback address, and run the
+  callback with Google's reply faked (signed in, unverified address refused,
+  address off the list refused). The real round trip needs real keys.
 - **Real email delivery.** Tests and local runs use the log. The Email Service
   call in `src/worker/email.ts` has not been run against Cloudflare.
 - **Rate limiting under load.** Better Auth's built-in limiter counts in

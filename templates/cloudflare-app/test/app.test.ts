@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { getMigrations } from "better-auth/db/migration";
 import { type MockInstance, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuth, maySignUp } from "../src/worker/auth";
+import { sendSignInLink } from "../src/worker/email";
 
 const ORIGIN = "http://localhost:5173";
 
@@ -35,16 +36,26 @@ beforeEach(() => {
   log = vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
-/** Asks for a sign-in link and returns the link the sender was given. */
-async function requestLink(email: string): Promise<string | undefined> {
+const linkLine = () => log.mock.calls.map((args) => String(args[0])).find((text) => text.startsWith("[sign-in link]"));
+
+/**
+ * Asks for a sign-in link and returns the link the sender was given. The send
+ * runs after the response, so this waits for it, and gives up after a moment
+ * when no link is coming.
+ */
+async function requestLink(email: string, handler = (request: Request) => exports.default.fetch(request)): Promise<string | undefined> {
   log.mockClear();
-  const response = await call("/api/auth/sign-in/magic-link", {
-    method: "POST",
-    body: JSON.stringify({ email, callbackURL: "/", errorCallbackURL: "/sign-in-error" }),
-  });
+  const response = await handler(
+    new Request(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({ email, callbackURL: "/", errorCallbackURL: "/sign-in-error" }),
+    }),
+  );
   expect(response.status).toBe(200);
-  const line = log.mock.calls.map((args) => String(args[0])).find((text) => text.startsWith("[sign-in link]"));
-  return line?.split(" ").at(-1);
+  expect(await response.json()).toEqual({ status: true });
+  await vi.waitFor(() => expect(linkLine()).toBeDefined(), { timeout: 300, interval: 5 }).catch(() => {});
+  return linkLine()?.split(" ").at(-1);
 }
 
 async function signIn(email: string): Promise<Cookies> {
@@ -118,19 +129,11 @@ describe("sign-up", () => {
   it("refuses to create the account even when a link was issued", async () => {
     // A link issued while the address was on the list, opened after it left.
     const lenient = createAuth({ ...env, ALLOWED_EMAILS: "late@example.com" });
-    log.mockClear();
-    await lenient.handler(
-      new Request(`${ORIGIN}/api/auth/sign-in/magic-link`, {
-        method: "POST",
-        headers: { origin: ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ email: "late@example.com", callbackURL: "/", errorCallbackURL: "/sign-in-error" }),
-      }),
-    );
-    const link = log.mock.calls.map((args) => String(args[0])).find((text) => text.startsWith("[sign-in link]"));
+    const link = await requestLink("late@example.com", (request) => lenient.handler(request));
     expect(link).toBeDefined();
 
     const cookies: Cookies = new Map();
-    const response = await call(link!.split(" ").at(-1)!.slice(ORIGIN.length), { cookies });
+    const response = await call(link!.slice(ORIGIN.length), { cookies });
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("/sign-in-error?error=signup_closed");
     expect((await call("/api/me", { cookies })).status).toBe(401);
@@ -209,6 +212,79 @@ describe("sign-out", () => {
   });
 });
 
+describe("sending the link", () => {
+  const withMailer = (send: SendEmail["send"]) => createAuth({ ...env, EMAIL: { send } } as Env);
+
+  it("answers before the mail is sent, the same for every address", async () => {
+    let release = () => {};
+    const sent: string[] = [];
+    const slow = withMailer(async (message) => {
+      sent.push(String((message as { to: string }).to));
+      await new Promise<void>((resolve) => (release = resolve));
+      return { messageId: "test" };
+    });
+    const ask = async (email: string) => {
+      const response = await slow.handler(
+        new Request(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+          method: "POST",
+          headers: { origin: ORIGIN, "content-type": "application/json" },
+          body: JSON.stringify({ email, callbackURL: "/" }),
+        }),
+      );
+      return { status: response.status, body: await response.text() };
+    };
+
+    // The mailer never finishes until released, yet both replies arrive.
+    const known = await ask("ada@example.com");
+    const unknown = await ask("stranger@example.com");
+    expect(known).toEqual({ status: 200, body: JSON.stringify({ status: true }) });
+    expect(unknown).toEqual(known);
+
+    await vi.waitFor(() => expect(sent).toEqual(["ada@example.com"]));
+    release();
+  });
+
+  it("a failed send changes nothing in the reply and logs no address or link", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = withMailer(async () => {
+      throw Object.assign(new Error("rejected for ada@example.com"), { code: "E_SENDER_NOT_VERIFIED" });
+    });
+    const response = await failing.handler(
+      new Request(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ email: "ada@example.com", callbackURL: "/" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: true });
+
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    const logged = JSON.stringify([...error.mock.calls, ...log.mock.calls]);
+    error.mockRestore();
+    expect(logged).toContain("E_SENDER_NOT_VERIFIED");
+    expect(logged).not.toContain("ada@example.com");
+    expect(logged).not.toContain("magic-link/verify");
+  });
+
+  it("never logs the link or the address unless LOG_SIGN_IN_LINKS is on", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const link = { to: "ada@example.com", url: `${ORIGIN}/api/auth/magic-link/verify?token=secret-token` };
+    for (const setting of ["false", "", "TRUE", "1"]) {
+      await sendSignInLink({ ...env, LOG_SIGN_IN_LINKS: setting }, link);
+    }
+    const logged = JSON.stringify([...error.mock.calls, ...log.mock.calls]);
+    expect(error).toHaveBeenCalledTimes(4);
+    error.mockRestore();
+    expect(log).not.toHaveBeenCalled();
+    expect(logged).not.toContain("ada@example.com");
+    expect(logged).not.toContain("secret-token");
+
+    await sendSignInLink({ ...env, LOG_SIGN_IN_LINKS: "true" }, link);
+    expect(linkLine()).toBe(`[sign-in link] ${link.to} ${link.url}`);
+  });
+});
+
 describe("Google sign-in", () => {
   it("redirects to Google using placeholder values", async () => {
     const response = await call("/api/auth/sign-in/social", {
@@ -225,6 +301,74 @@ describe("Google sign-in", () => {
     expect(target.searchParams.get("client_id")).toBe("placeholder-google-client-id");
     expect(target.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/google`);
     expect(url).not.toContain("placeholder-google-client-secret");
+  });
+});
+
+describe("Google callback, with Google's reply faked", () => {
+  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  /** Runs the whole round trip. No request leaves the test: fetch is replaced. */
+  async function googleSignIn(profile: { email: string; email_verified: boolean }) {
+    const cookies: Cookies = new Map();
+    const start = await call("/api/auth/sign-in/social", {
+      method: "POST",
+      cookies,
+      body: JSON.stringify({ provider: "google", callbackURL: "/", errorCallbackURL: "/sign-in-error" }),
+    });
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!;
+
+    const idToken = [
+      encode({ alg: "RS256", typ: "JWT" }),
+      encode({
+        iss: "https://accounts.google.com",
+        aud: "placeholder-google-client-id",
+        sub: `google-${profile.email}`,
+        name: "Sample User",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 600,
+        ...profile,
+      }),
+      "signature",
+    ].join(".");
+    const outbound: string[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      outbound.push(url);
+      return Response.json({ access_token: "fake-access-token", id_token: idToken, token_type: "Bearer", expires_in: 600 });
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await call(`/api/auth/callback/google?code=fake-code&state=${encodeURIComponent(state)}`, { cookies });
+      return { cookies, location: response.headers.get("location") ?? "", outbound };
+    } finally {
+      fetchMock.mockRestore();
+      error.mockRestore();
+    }
+  }
+
+  const userRow = (email: string) => env.DB.prepare('SELECT id FROM "user" WHERE email = ?').bind(email).first();
+
+  it("signs in a verified address on the list", async () => {
+    const { cookies, location, outbound } = await googleSignIn({ email: "grace@example.com", email_verified: true });
+    expect(location).toBe("/");
+    expect(outbound.length).toBeGreaterThan(0);
+    expect(outbound.every((url) => new URL(url).hostname.endsWith("googleapis.com"))).toBe(true);
+    expect(await (await call("/api/me", { cookies })).json()).toMatchObject({ user: { email: "grace@example.com" } });
+  });
+
+  it("refuses an address Google has not verified, even one on the list", async () => {
+    // hedy@example.com is on the list and has no account yet.
+    const { cookies, location } = await googleSignIn({ email: "hedy@example.com", email_verified: false });
+    expect(location).toContain("/sign-in-error?error=email_not_verified");
+    expect((await call("/api/me", { cookies })).status).toBe(401);
+    expect(await userRow("hedy@example.com")).toBeNull();
+  });
+
+  it("refuses a verified address that is off the list", async () => {
+    const { cookies, location } = await googleSignIn({ email: "stranger@example.com", email_verified: true });
+    expect(location).toContain("/sign-in-error?error=signup_closed");
+    expect((await call("/api/me", { cookies })).status).toBe(401);
+    expect(await userRow("stranger@example.com")).toBeNull();
   });
 });
 
