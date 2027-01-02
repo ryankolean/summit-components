@@ -1,0 +1,19 @@
+{
+  "name": "@summit/seating-plan",
+  "version": "0.1.0",
+  "description": "The rules behind a seating chart: seat, move and swap guests, automatic seating, keep-apart warnings, a caterer list and undo",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  }
+}
