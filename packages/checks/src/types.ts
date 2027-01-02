@@ -12,6 +12,8 @@ export interface RunOptions {
   allowNoindex?: string[];
   /** Path prefixes to skip, relative to the root, e.g. "design-catalog/". */
   ignore?: string[];
+  /** The date to read date promises against. Defaults to the moment of the run; tests pass a fixed one. */
+  now?: Date;
 }
 
 export interface Page {
@@ -43,7 +45,7 @@ export interface Finding {
 export interface Check {
   id: string;
   description: string;
-  run(site: Site, options: Required<Pick<RunOptions, "mode" | "allowNoindex">>): Finding[];
+  run(site: Site, options: Required<Pick<RunOptions, "mode" | "allowNoindex" | "now">>): Finding[];
 }
 
 export interface CheckResult {
