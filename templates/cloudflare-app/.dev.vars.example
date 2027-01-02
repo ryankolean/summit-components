@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local development. Placeholder values only.
+# .dev.vars is ignored by git. Live values are set with `wrangler secret put`.
+BETTER_AUTH_URL=http://localhost:5173
+BETTER_AUTH_SECRET=placeholder-secret-change-me-32-chars-min
+GOOGLE_CLIENT_ID=placeholder-google-client-id
+GOOGLE_CLIENT_SECRET=placeholder-google-client-secret
+ALLOWED_EMAILS=you@example.com
+# Local only: write sign-in links to the terminal instead of sending mail.
+# Never set this on a deployed Worker.
+LOG_SIGN_IN_LINKS=true
