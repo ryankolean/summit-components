@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "summit-cloudflare-app",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-12-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "assets": {
+    // The built React app. Unknown paths fall back to index.html.
+    "not_found_handling": "single-page-application",
+    // Sign-in links and the Google callback are page navigations, so /api must
+    // reach the Worker before the static files are tried.
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "summit-cloudflare-app",
+      // Placeholder. Replace with the id printed by `wrangler d1 create`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Set with `wrangler secret put` when live and in .dev.vars locally. A deploy
+  // fails if one is missing.
+  "secrets": {
+    "required": ["BETTER_AUTH_URL", "BETTER_AUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]
+  },
+  "vars": {
+    // "true" lets anyone with a Google account or an inbox create an account.
+    "OPEN_SIGNUP": "false",
+    // Comma-separated addresses that may create an account while OPEN_SIGNUP is off.
+    "ALLOWED_EMAILS": "",
+    // Sender for sign-in links, used only when the EMAIL binding below is on.
+    "EMAIL_FROM": "login@example.com"
+  }
+  // Uncomment once a sending domain is set up in Cloudflare Email Service.
+  // Without this binding the sign-in link is written to the log instead.
+  // "send_email": [{ "name": "EMAIL" }]
+}
