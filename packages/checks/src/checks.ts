@@ -1,3 +1,4 @@
+import type { HTMLElement, Node } from "node-html-parser";
 import { resolvePath, resolveRef } from "./site.js";
 import type { Check, Finding, Page, Site } from "./types.js";
 
@@ -253,6 +254,230 @@ export const llmsTxt: Check = {
   },
 };
 
+// honest-offers: wording and controls that could mislead a visitor. Everything
+// here is a warn with the thing to confirm, because only a person can tell
+// whether a claim is true.
+
+const INLINE_TAGS = new Set(
+  "A ABBR B BDI BDO CITE CODE DATA DEL DFN EM FONT I INS KBD LABEL MARK Q S SAMP SMALL SPAN STRONG SUB SUP TIME U VAR WBR".split(" "),
+);
+const UNSEEN_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "HEAD", "TITLE", "SVG", "TEXTAREA", "SELECT"]);
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+const isElement = (node: Node): node is HTMLElement => node.nodeType === 1;
+
+interface Segment {
+  text: string;
+  /** The block element the text sits in. */
+  el: HTMLElement;
+}
+
+/** Visible text, one segment per block, so "Coming <b>Summer</b> 2026" stays one phrase. */
+function textSegments(root: HTMLElement): Segment[] {
+  const out: Segment[] = [];
+  const visit = (block: HTMLElement) => {
+    let buffer = "";
+    const flush = () => {
+      const text = squash(buffer);
+      if (text) out.push({ text, el: block });
+      buffer = "";
+    };
+    const walk = (node: Node) => {
+      if (node.nodeType === 3) buffer += node.text;
+      if (!isElement(node) || UNSEEN_TAGS.has(node.tagName)) return;
+      if (node.tagName === "BR") buffer += " ";
+      else if (INLINE_TAGS.has(node.tagName)) node.childNodes.forEach(walk);
+      else {
+        flush();
+        visit(node);
+      }
+    };
+    block.childNodes.forEach(walk);
+    flush();
+  };
+  visit(root);
+  return out;
+}
+
+const ARCHIVE = /\b(?:past|previous|earlier|archived?|archives|history)\b/i;
+
+/** True inside a list of things that already happened: a past date there is a record, not a promise. */
+function inArchive(el: HTMLElement): boolean {
+  for (let node: HTMLElement | null = el; node?.tagName; node = node.parentNode) {
+    const hints = [node.id, node.getAttribute("class"), node.getAttribute("aria-label")].join(" ");
+    if (ARCHIVE.test(hints)) return true;
+    // The nearest heading above this node, at this level.
+    const siblings = node.parentNode?.childNodes ?? [];
+    for (let i = siblings.indexOf(node) - 1; i >= 0; i--) {
+      const sibling = siblings[i]!;
+      if (isElement(sibling) && /^(?:H[1-6]|SUMMARY|CAPTION)$/.test(sibling.tagName)) {
+        if (ARCHIVE.test(sibling.text)) return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const YEAR = "(20\\d{2})\\b";
+const LEAD = "(?:coming|arriving|launching|launches|opening|opens|reopening|reopens|available)";
+// Last month of each season, northern hemisphere. Winter runs into the next
+// year, so "Winter 2026" is given until the end of February 2027.
+const SEASON_END: Record<string, { month: number; yearOffset: number }> = {
+  spring: { month: 4, yearOffset: 0 },
+  summer: { month: 7, yearOffset: 0 },
+  fall: { month: 10, yearOffset: 0 },
+  autumn: { month: 10, yearOffset: 0 },
+  winter: { month: 1, yearOffset: 1 },
+};
+const DATED = new RegExp(
+  [
+    `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH})\\s+${YEAR}`, // 31 December 2026
+    `\\b(${MONTH})\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+${YEAR}`, // December 31, 2026
+    `\\b(spring|summer|fall|autumn|winter)\\s+(?:of\\s+)?${YEAR}`, // Summer 2026
+    `\\b(${MONTH})\\s+${YEAR}`, // December 2026
+    `\\b${LEAD}\\s+(?:(?:in|by|early|mid|late)\\s+)*${YEAR}`, // Coming in 2026
+  ].join("|"),
+  "gi",
+);
+// Words that make a date a promise about the future, not a record of the past.
+const CUE = new RegExp(
+  `\\b(?:${LEAD}|ends|ending|expir(?:es|ing)|until|deadline|starts|starting|begins|beginning|pre-?orders?|save the date|on sale|expected|scheduled|planned|join us|register|rsvp|(?:apply|order|book|enroll|sign up) by|(?:valid|good) (?:through|thru|until|to))\\b`,
+  "gi",
+);
+const RECORD = /\b(?:since|was|were|ago)\b/i;
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** The first moment (UTC) after the period a date match names. */
+function periodEnd(m: RegExpExecArray): number {
+  const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase());
+  if (m[1]) return Date.UTC(Number(m[3]), month(m[2]!), Number(m[1]) + 1);
+  if (m[4]) return Date.UTC(Number(m[6]), month(m[4]), Number(m[5]) + 1);
+  if (m[7]) {
+    const season = SEASON_END[m[7].toLowerCase()]!;
+    return Date.UTC(Number(m[8]) + season.yearOffset, season.month + 1, 1);
+  }
+  if (m[9]) return Date.UTC(Number(m[10]), month(m[9]) + 1, 1);
+  return Date.UTC(Number(m[11]) + 1, 0, 1);
+}
+
+/** Date promises in a line of text whose date is over, as `"phrase" (ended YYYY-MM-DD)`. */
+function passedPromises(text: string, now: Date): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(DATED) as Iterable<RegExpExecArray>) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const ended = periodEnd(m);
+    if (now.getTime() < ended) continue;
+    // A cue word has to come first, within 60 characters: "Opening March 2026"
+    // is a promise, "March 2026, open until 10pm" is not.
+    const windowStart = Math.max(0, start - 60);
+    const cue = [...text.slice(windowStart, start).matchAll(CUE)].at(-1);
+    let phrase: string | undefined;
+    if (m[11]) phrase = m[0]; // the lead word is part of the match
+    else if (cue && !RECORD.test(text.slice(windowStart + cue.index, start))) {
+      phrase = text.slice(windowStart + cue.index, end);
+    }
+    if (phrase) out.push(`"${phrase}" (ended ${day(ended - 86_400_000)})`);
+  }
+  return out;
+}
+
+const COUNT = "(?:\\d[\\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)";
+const CROWD = "(?:other\\s+)?(?:people|persons|others|customers|shoppers|visitors|users|guests|buyers|members)";
+const SCARCITY = [
+  `\\bonly\\s+${COUNT}\\s+(?:[a-z-]+\\s+){0,2}(?:left|remaining)\\b`, // Only 3 left
+  `\\b${COUNT}\\s+(?:left|remaining)\\s+in\\s+stock\\b`, // 3 left in stock
+  `\\b${COUNT}\\s+${CROWD}\\s+(?:(?:are|is)\\s+)?(?:currently\\s+)?(?:viewing|looking at|watching|browsing|shopping|considering)\\b`, // 12 people are viewing this
+  `\\b${COUNT}\\s+${CROWD}\\s+(?:have\\s+)?(?:bought|purchased|booked|ordered|signed up|joined|claimed|viewed)\\b[^.!?]{0,30}\\b(?:in the (?:last|past)|today|this week|this hour|right now|recently)\\b`,
+  `\\b${COUNT}\\s+(?:sold|booked|ordered|bought|claimed)\\s+(?:in the (?:last|past)|today)\\b`, // 40 sold today
+].map((source) => new RegExp(source, "i"));
+
+const DECLINE = /^(?:no|nope|nah|not now|not today|maybe later|skip)\b/i;
+const FIRST_PERSON = /\bI(?:['’](?:m|d|ll|ve))?\b/i;
+// Declines that speak in the first person without putting the visitor down.
+const PLAIN_DECLINE =
+  /\bI(?:['’]ll| will) (?:pass|decide later|do it later|think about it)\b|\bI(?:['’]m| am) (?:good|fine|ok|okay|all set|not interested|just (?:browsing|looking))\b|\bI(?:['’]d| would) rather not\b|\bI already\b/i;
+const SELF_DENIAL =
+  /^I(?:['’]d| would)? (?:don['’]?t (?:want|need|like)|do not (?:want|need|like)|hate|rather|prefer|like|enjoy|love)\b.*\b(?:sav(?:e|ing|ings)|discounts?|deals?|money|\d+% off|free|full price|pay(?:ing)? more|miss(?:ing)? out|offers?)\b/i;
+
+function isSelfCriticism(label: string): boolean {
+  if (label.length > 160) return false;
+  if (SELF_DENIAL.test(label)) return true;
+  return DECLINE.test(label) && FIRST_PERSON.test(label) && !PLAIN_DECLINE.test(label);
+}
+
+function ratingTypes(data: unknown, found = new Set<string>()): Set<string> {
+  if (Array.isArray(data)) for (const item of data) ratingTypes(item, found);
+  else if (data && typeof data === "object") {
+    const node = data as Record<string, unknown>;
+    for (const type of [node["@type"]].flat()) {
+      if (type === "Review" || type === "AggregateRating") found.add(type);
+    }
+    if ("aggregateRating" in node) found.add("AggregateRating");
+    if ("review" in node) found.add("Review");
+    for (const value of Object.values(node)) ratingTypes(value, found);
+  }
+  return found;
+}
+
+export const honestOffers: Check = {
+  id: "honest-offers",
+  description: "pre-ticked boxes, passed dates, fixed scarcity numbers, shaming declines and review data to confirm",
+  run(site, { now }) {
+    const out: Finding[] = [];
+    for (const page of site.pages) {
+      const seen = new Set<string>();
+      const warn = (message: string) => {
+        if (seen.has(message)) return;
+        seen.add(message);
+        out.push({ check: "honest-offers", severity: "warn", page: page.urlPath, message });
+      };
+
+      for (const box of page.root.querySelectorAll("form input")) {
+        if ((box.getAttribute("type") ?? "").toLowerCase() !== "checkbox" || !box.hasAttribute("checked")) continue;
+        const name = box.getAttribute("name") ?? box.getAttribute("id") ?? "unnamed";
+        warn(`checkbox "${name}" starts ticked inside a form: confirm the visitor is meant to be opted in without choosing`);
+      }
+
+      const segments = textSegments(page.root.querySelector("body") ?? page.root);
+      for (const { text, el } of segments) {
+        if (!inArchive(el)) {
+          for (const promise of passedPromises(text, now)) {
+            warn(`date promise has passed: ${promise}: update or remove it, or confirm it still holds`);
+          }
+        }
+        for (const pattern of SCARCITY) {
+          const match = pattern.exec(text);
+          if (match) warn(`"${match[0]}" is a fixed number in the HTML, so it cannot be live: confirm where it comes from`);
+        }
+      }
+
+      for (const control of page.root.querySelectorAll('button, a, [role="button"], input[type="submit"], input[type="button"]')) {
+        const label = squash(control.tagName === "INPUT" ? (control.getAttribute("value") ?? "") : control.text);
+        if (isSelfCriticism(label)) {
+          warn(`decline option is worded as a self-criticism: "${label}": confirm a plain "No thanks" would not do`);
+        }
+      }
+
+      for (const script of page.root.querySelectorAll('script[type="application/ld+json"]')) {
+        let data: unknown;
+        try {
+          data = JSON.parse(script.rawText);
+        } catch {
+          continue; // json-ld reports invalid JSON
+        }
+        const types = [...ratingTypes(data)].sort();
+        if (types.length) {
+          warn(`JSON-LD declares ${types.join(" and ")}: confirm the reviews are real and shown on this page`);
+        }
+      }
+    }
+    return out;
+  },
+};
+
 export const ALL_CHECKS: Check[] = [
   document,
   metadata,
@@ -265,4 +490,5 @@ export const ALL_CHECKS: Check[] = [
   robotsTxt,
   sitemap,
   llmsTxt,
+  honestOffers,
 ];

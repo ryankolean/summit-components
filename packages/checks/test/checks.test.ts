@@ -170,3 +170,128 @@ describe("summary", () => {
     expect(report.checks.find((c) => c.id === "robots-txt")?.status).toBe("fail");
   });
 });
+
+describe("honest-offers", () => {
+  // A fixed clock: date promises are read as if today were 1 January 2027.
+  const NOW = new Date("2027-01-01T12:00:00Z");
+  const aboutWith = (body: string, headExtra = "") => ({
+    ...GOOD,
+    "about.html": `${head("/about", headExtra)}<body><h1>About</h1><a href="./">Home</a>${body}</body></html>`,
+  });
+  const offers = (body: string, now = NOW, headExtra = "") =>
+    run(aboutWith(body, headExtra), { now }).findings.filter((f) => f.check === "honest-offers");
+  const messages = (body: string, now = NOW, headExtra = "") => offers(body, now, headExtra).map((f) => f.message);
+
+  it("warns on a checkbox that is already ticked inside a form", () => {
+    const found = offers(`<form action="https://example.com/join"><label><input type="checkbox" name="newsletter" checked> Send me offers</label></form>`);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.message).toContain('checkbox "newsletter" starts ticked');
+    expect(found[0]!.page).toBe("/about.html");
+  });
+
+  it("stays quiet on an unticked box, and on a ticked box outside a form", () => {
+    expect(messages(`<form action="https://example.com/join"><label><input type="checkbox" name="newsletter"> Send me offers</label>
+      <input type="radio" name="size" checked></form>
+      <label><input type="checkbox" checked> Show map</label>`)).toEqual([]);
+  });
+
+  it("warns on a date promise that has passed", () => {
+    const found = messages(`<p class="badge">Coming <strong>Summer</strong> 2026</p>
+      <p>Offer ends December 31, 2026. Book a table today.</p>
+      <p>Patio opening in 2026</p>`);
+    expect(found).toHaveLength(3);
+    expect(found[0]).toContain('"Coming Summer 2026" (ended 2026-08-31)');
+    expect(found[1]).toContain('"ends December 31, 2026" (ended 2026-12-31)');
+    expect(found[2]).toContain('"opening in 2026" (ended 2026-12-31)');
+  });
+
+  it("counts a season as passed only when its last month is over", () => {
+    const body = `<p>Coming Summer 2026</p><p>Launching Winter 2026</p>`;
+    expect(messages(body, new Date("2026-08-31T23:00:00Z"))).toEqual([]);
+    expect(messages(body, new Date("2026-09-01T00:00:00Z"))).toHaveLength(1);
+    // Winter 2026 runs to the end of February 2027.
+    expect(messages(body, new Date("2027-02-28T12:00:00Z"))).toHaveLength(1);
+    expect(messages(body, new Date("2027-03-01T00:00:00Z"))).toHaveLength(2);
+  });
+
+  it("stays quiet on a date promise that is still ahead", () => {
+    expect(messages(`<p>Coming Summer 2027</p><p>Offer ends January 1, 2027</p><p>Opening March 2027</p>`)).toEqual([]);
+  });
+
+  it("stays quiet on a dated sentence about the past", () => {
+    expect(messages(`<p>Those years led her to launch the first shop in November 2019. We opened a second room in June 2026
+      and have been open since March 2026.</p><p>Posted December 2, 2026</p>`)).toEqual([]);
+  });
+
+  it("stays quiet on a copyright year", () => {
+    expect(messages(`<footer><p>&copy; 2026 Example Co. All rights reserved.</p><p>Copyright 2019-2026 Example Co.</p></footer>`)).toEqual([]);
+  });
+
+  it("stays quiet on an opening-hours line", () => {
+    expect(messages(`<p>Opening hours: Monday to Friday 9am to 5pm, closing at 3pm on December 24</p>
+      <p>Open since March 2026, Tuesday through Sunday until 10pm</p>`)).toEqual([]);
+  });
+
+  it("stays quiet on a past event in an archive list", () => {
+    const list = `<ul><li>Grand opening party, June 14, 2026</li><li>Pre-order pickup ends October 3, 2026</li></ul>`;
+    expect(messages(`<section><h2>Past events</h2>${list}</section>`)).toEqual([]);
+    expect(messages(`<div class="events-archive">${list}</div>`)).toEqual([]);
+    // The same list under a heading that promises it is still to come does warn.
+    expect(messages(`<section><h2>Upcoming events</h2>${list}</section>`)).toHaveLength(2);
+  });
+
+  it("warns on a scarcity or activity number typed into the page", () => {
+    const found = messages(`<p>Hurry! Only 3 left at this price.</p><p>12 people are viewing this right now</p>`);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toContain('"Only 3 left" is a fixed number in the HTML');
+    expect(found[1]).toContain('"12 people are viewing"');
+  });
+
+  it("stays quiet on a number that is not a scarcity claim", () => {
+    expect(messages(`<p>Only 3 ingredients. Serves 12 people. Turn left after 2 blocks; only a few seats at the bar.</p>`)).toEqual([]);
+  });
+
+  it("warns on a decline button or link worded as a self-criticism", () => {
+    const found = messages(`<button type="button">No thanks, I don't want to save money</button>
+      <a href="./">I'd rather pay full price</a>`);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toContain(`"No thanks, I don't want to save money"`);
+  });
+
+  it('stays quiet on a plain "No thanks" button', () => {
+    expect(messages(`<button type="button">No thanks</button><button type="button">Not now</button>
+      <a href="./">No thanks, maybe later</a><button type="button">No thanks, I'm good</button>`)).toEqual([]);
+  });
+
+  it("warns on review and rating data in JSON-LD", () => {
+    const ld = (data: unknown) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+    const found = messages(
+      ld({
+        "@context": "https://schema.org",
+        "@type": "Restaurant",
+        name: "Demo",
+        aggregateRating: { "@type": "AggregateRating", ratingValue: 4.8, reviewCount: 120 },
+        review: [{ "@type": "Review", reviewBody: "Lovely" }],
+      }),
+    );
+    expect(found).toEqual(["JSON-LD declares AggregateRating and Review: confirm the reviews are real and shown on this page"]);
+  });
+
+  it("stays quiet on JSON-LD with no review or rating data", () => {
+    expect(messages(`<script type="application/ld+json">{"@context":"https://schema.org","@type":"Restaurant","name":"Demo","servesCuisine":"Review of the seasons"}</script>`)).toEqual([]);
+  });
+
+  it("only ever warns, so gate mode never fails on it", () => {
+    const report = run(
+      aboutWith(`<form><input type="checkbox" name="terms" checked></form><p>Coming Summer 2026</p><p>Only 3 left</p>
+        <button type="button">No thanks, I don't want to save money</button>
+        <script type="application/ld+json">{"@context":"https://schema.org","@type":"AggregateRating","ratingValue":5}</script>`),
+      { now: NOW },
+    );
+    const found = report.findings.filter((f) => f.check === "honest-offers");
+    expect(found).toHaveLength(5);
+    expect(found.every((f) => f.severity === "warn")).toBe(true);
+    expect(report.errorCount).toBe(0);
+    expect(report.checks.find((c) => c.id === "honest-offers")?.status).toBe("warn");
+  });
+});

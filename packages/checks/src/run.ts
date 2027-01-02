@@ -4,7 +4,8 @@ import type { Check, Report, RunOptions, Site } from "./types.js";
 export function runChecks(site: Site, options: RunOptions = {}, checks: Check[] = ALL_CHECKS): Report {
   const mode = options.mode ?? "production";
   const allowNoindex = options.allowNoindex ?? [];
-  const findings = checks.flatMap((check) => check.run(site, { mode, allowNoindex }));
+  const now = options.now ?? new Date();
+  const findings = checks.flatMap((check) => check.run(site, { mode, allowNoindex, now }));
   const results = checks.map((check) => {
     const mine = findings.filter((f) => f.check === check.id);
     const errors = mine.filter((f) => f.severity === "error").length;
