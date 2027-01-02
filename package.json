@@ -22,6 +22,7 @@
     "@summit/checks": "workspace:*",
     "@summit/cli": "workspace:*",
     "@summit/hero": "workspace:*",
+    "@summit/photo-theme": "workspace:*",
     "@summit/schemas": "workspace:*",
     "@summit/seo": "workspace:*",
     "@summit/tokens": "workspace:*",
