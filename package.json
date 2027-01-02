@@ -23,6 +23,7 @@
     "@summit/cli": "workspace:*",
     "@summit/hero": "workspace:*",
     "@summit/schemas": "workspace:*",
+    "@summit/seating-plan": "workspace:*",
     "@summit/seo": "workspace:*",
     "@summit/tokens": "workspace:*",
     "@types/node": "^22.18.0",

@@ -23,6 +23,9 @@ importers:
       '@summit/schemas':
         specifier: workspace:*
         version: link:packages/schemas
+      '@summit/seating-plan':
+        specifier: workspace:*
+        version: link:packages/seating-plan
       '@summit/seo':
         specifier: workspace:*
         version: link:packages/seo
@@ -108,6 +111,8 @@ importers:
       zod:
         specifier: ^4.1.5
         version: 4.6.5
+
+  packages/seating-plan: {}
 
   packages/seo:
     dependencies:
