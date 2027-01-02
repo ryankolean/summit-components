@@ -20,6 +20,9 @@ importers:
       '@summit/hero':
         specifier: workspace:*
         version: link:packages/hero
+      '@summit/photo-theme':
+        specifier: workspace:*
+        version: link:packages/photo-theme
       '@summit/schemas':
         specifier: workspace:*
         version: link:packages/schemas
@@ -102,6 +105,8 @@ importers:
       '@summit/tokens':
         specifier: workspace:^
         version: link:../tokens
+
+  packages/photo-theme: {}
 
   packages/schemas:
     dependencies:
